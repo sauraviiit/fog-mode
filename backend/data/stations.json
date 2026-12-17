@@ -1,0 +1,247 @@
+[
+  {
+    "code": "CNB",
+    "name": "Kanpur Central",
+    "state": "Uttar Pradesh",
+    "lat": 26.4539,
+    "lon": 80.3510,
+    "platformCount": 10,
+    "maxWalkMeters": 520,
+    "rescueTrains": [
+      {
+        "trainNumber": "12314",
+        "trainName": "Sealdah Rajdhani",
+        "departure": "21:45",
+        "destination": "SDAH",
+        "frequency": "Daily",
+        "notes": "Usually departs Platform 1/2"
+      },
+      {
+        "trainNumber": "12418",
+        "trainName": "Prayagraj Express",
+        "departure": "02:55",
+        "destination": "PRYJ",
+        "frequency": "Daily",
+        "notes": "High fog resilience via dedicated corridor"
+      },
+      {
+        "trainNumber": "12560",
+        "trainName": "Shiv Ganga Express",
+        "departure": "03:45",
+        "destination": "BSBS",
+        "frequency": "Daily",
+        "notes": "Stops at PRYJ, GYN, BSBS"
+      }
+    ]
+  },
+  {
+    "code": "NDLS",
+    "name": "New Delhi",
+    "state": "Delhi",
+    "lat": 28.6429,
+    "lon": 77.2191,
+    "platformCount": 16,
+    "maxWalkMeters": 620,
+    "rescueTrains": [
+      {
+        "trainNumber": "12302",
+        "trainName": "Howrah Rajdhani",
+        "departure": "16:50",
+        "destination": "HWH",
+        "frequency": "Daily (via Gaya)",
+        "notes": "Major eastbound trunk backup"
+      },
+      {
+        "trainNumber": "12424",
+        "trainName": "Dibrugarh Rajdhani",
+        "departure": "16:20",
+        "destination": "DBRG",
+        "frequency": "Daily",
+        "notes": "Serves CNB, PRYJ, PNBE"
+      },
+      {
+        "trainNumber": "12554",
+        "trainName": "Vaishali Express",
+        "departure": "20:40",
+        "destination": "SHC",
+        "frequency": "Daily",
+        "notes": "Covers CNB, LKO, GKP, BJU"
+      }
+    ]
+  },
+  {
+    "code": "PNBE",
+    "name": "Patna Junction",
+    "state": "Bihar",
+    "lat": 25.6030,
+    "lon": 85.1376,
+    "platformCount": 10,
+    "maxWalkMeters": 500,
+    "rescueTrains": [
+      {
+        "trainNumber": "12393",
+        "trainName": "Sampoorna Kranti Exp",
+        "departure": "19:25",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Fast westbound option via DDU/CNB"
+      },
+      {
+        "trainNumber": "12309",
+        "trainName": "Rajendra Nagar Rajdhani",
+        "departure": "19:35",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Priority trunk route"
+      },
+      {
+        "trainNumber": "12367",
+        "trainName": "Vikramshila Express",
+        "departure": "17:05",
+        "destination": "ANVT",
+        "frequency": "Daily",
+        "notes": "Via DDU, PRYJ, CNB"
+      }
+    ]
+  },
+  {
+    "code": "GWL",
+    "name": "Gwalior Junction",
+    "state": "Madhya Pradesh",
+    "lat": 26.2153,
+    "lon": 78.1823,
+    "platformCount": 4,
+    "maxWalkMeters": 380,
+    "rescueTrains": [
+      {
+        "trainNumber": "12001",
+        "trainName": "Rani Kamalapati Shatabdi",
+        "departure": "19:15",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Daytime priority link to Agra/Delhi"
+      },
+      {
+        "trainNumber": "12137",
+        "trainName": "Punjab Mail",
+        "departure": "16:30",
+        "destination": "FZR",
+        "frequency": "Daily",
+        "notes": "Via AGC, MTJ, NDLS"
+      },
+      {
+        "trainNumber": "12615",
+        "trainName": "Grand Trunk Express",
+        "departure": "00:35",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Overnight North-South backup"
+      }
+    ]
+  },
+  {
+    "code": "PRYJ",
+    "name": "Prayagraj Junction",
+    "state": "Uttar Pradesh",
+    "lat": 25.4460,
+    "lon": 81.8256,
+    "platformCount": 10,
+    "maxWalkMeters": 500,
+    "rescueTrains": [
+      {
+        "trainNumber": "12417",
+        "trainName": "Prayagraj Express",
+        "departure": "22:10",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Originates at PRYJ — low origin delay"
+      },
+      {
+        "trainNumber": "12275",
+        "trainName": "Prayagraj Humsafar",
+        "departure": "22:20",
+        "destination": "NDLS",
+        "frequency": "4 days/week",
+        "notes": "Originates at PRYJ"
+      },
+      {
+        "trainNumber": "12311",
+        "trainName": "Kalka Netaji Express",
+        "departure": "10:50",
+        "destination": "KLK",
+        "frequency": "Daily",
+        "notes": "Connects CNB, DLI, CDG"
+      }
+    ]
+  },
+  {
+    "code": "DDU",
+    "name": "Pt. Deen Dayal Upadhyaya Jn",
+    "state": "Uttar Pradesh",
+    "lat": 25.2804,
+    "lon": 83.1194,
+    "platformCount": 8,
+    "maxWalkMeters": 480,
+    "rescueTrains": [
+      {
+        "trainNumber": "12381",
+        "trainName": "Poorva Express",
+        "departure": "17:10",
+        "destination": "NDLS",
+        "frequency": "3 days/week",
+        "notes": "Via PRYJ, CNB"
+      },
+      {
+        "trainNumber": "12801",
+        "trainName": "Purushottam Express",
+        "departure": "17:00",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Via PRYJ, CNB"
+      },
+      {
+        "trainNumber": "12307",
+        "trainName": "Howrah Jodhpur Express",
+        "departure": "09:55",
+        "destination": "JU",
+        "frequency": "Daily",
+        "notes": "Via PRYJ, CNB, AGC"
+      }
+    ]
+  },
+  {
+    "code": "LKO",
+    "name": "Lucknow Charbagh",
+    "state": "Uttar Pradesh",
+    "lat": 26.8318,
+    "lon": 80.9191,
+    "platformCount": 9,
+    "maxWalkMeters": 490,
+    "rescueTrains": [
+      {
+        "trainNumber": "12229",
+        "trainName": "Lucknow Mail",
+        "departure": "22:00",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Originates at LKO"
+      },
+      {
+        "trainNumber": "12429",
+        "trainName": "Lucknow AC SF Express",
+        "departure": "23:25",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Originates at LKO"
+      },
+      {
+        "trainNumber": "12003",
+        "trainName": "Swarna Shatabdi",
+        "departure": "15:30",
+        "destination": "NDLS",
+        "frequency": "Daily",
+        "notes": "Via CNB, ETW, ALJN"
+      }
+    ]
+  }
+]

@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+frontend/dist/
+backend/.aws-sam/
+
+# Local environment files (keep .env.example tracked)
+.env
+.env.*
+!.env.example
+
+# SAM deploy local config (optional per-developer)
+backend/samconfig.toml
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
