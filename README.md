@@ -39,7 +39,7 @@ On North Indian winter trunks (Delhi–Kanpur–Prayagraj–Patna–Howrah), vis
 <table>
   <tr>
     <td align="center" valign="top"><img src="frontend/Screenshots/my-train-1.png" width="180" alt="MY TRAIN board with PNBE to NDLS search, saved TRIP 1 (15565 Vaishali Express and 12033 Shatabdi Express) and SAFE pill"><br><sub><b>1. MY TRAIN</b><br>Saved 2-train profile & SAFE verdict</sub></td>
-    <td align="center" valign="top"><img src="frontend/Screenshots/connecting-train-suggestion.png" width="180" alt="SHOW SUGGESTED TRAINS modal ranking PNBE to NDLS 2-train combinations via CNB and DDU"><br><sub><b>2. Smart Connections</b><br>2-train combinations ranked by fog gap</sub></td>
+    <td align="center" valign="top"><img src="frontend/Screenshots/connecting-train-suggestion.png" width="180" alt="SHOW SUGGESTED TRAINS modal ranking PNBE to NDLS 2-train combinations via CNB and DDU"><br><sub><b>2. Smart Connections</b><br>2-train combinations ranked </sub></td>
     <td align="center" valign="top"><img src="frontend/Screenshots/live-train-track.png" width="180" alt="Live train timeline for 15565 Vaishali Express at Gorakhpur Jn Platform 3 with +35m delay"><br><sub><b>3. Live Track Timeline</b><br>Platform, stop timing & delay progress</sub></td>
     <td align="center" valign="top"><img src="frontend/Screenshots/prediction.png" width="180" alt="Predictions tab showing +68 min 1-year average delay at CNB and 71% recent catch rate"><br><sub><b>4. 1-Year Predictions</b><br>Catch rate & historical margin checks</sub></td>
   </tr>
