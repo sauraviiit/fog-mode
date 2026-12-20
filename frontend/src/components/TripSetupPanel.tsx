@@ -47,6 +47,7 @@ export function TripSetupPanel({
 
   useEffect(() => {
     storageService.savePreferences({
+      ...storageService.getPreferences(),
       travelerType,
       mode,
       primaryContact,

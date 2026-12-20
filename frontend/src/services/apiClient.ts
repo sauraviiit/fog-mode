@@ -2,10 +2,13 @@ import type {
   CreateTripPayload,
   EscalationInfo,
   EvaluateTripPayload,
+  HonestyBadge,
+  PeerTrainTelemetry,
   Station,
   TripEvaluation,
   TripRecord,
 } from "../types";
+import { storageService } from "./storageService";
 
 const rawApiUrl = (import.meta.env.VITE_API_URL ?? "").trim().replace(/\/+$/, "");
 
@@ -64,16 +67,28 @@ export async function createTrip(payload: CreateTripPayload): Promise<{
 }> {
   return requestJson("/trips", {
     method: "POST",
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      clientId: storageService.getClientId(),
+    }),
   });
 }
 
 export async function listTrips(): Promise<{ trips: TripRecord[]; count: number }> {
-  return requestJson("/trips", { method: "GET" });
+  const clientId = storageService.getClientId();
+  return requestJson(`/trips?clientId=${encodeURIComponent(clientId)}`, { method: "GET" });
 }
 
 export async function getTrip(tripId: string): Promise<{ trip: TripRecord }> {
   return requestJson(`/trips/${encodeURIComponent(tripId)}`, { method: "GET" });
+}
+
+export async function deleteTrip(tripId: string): Promise<{ deleted: boolean; tripId: string }> {
+  const clientId = storageService.getClientId();
+  return requestJson(
+    `/trips/${encodeURIComponent(tripId)}?clientId=${encodeURIComponent(clientId)}`,
+    { method: "DELETE" }
+  );
 }
 
 export async function evaluateTrip(
@@ -97,5 +112,25 @@ export async function ackTrip(
   return requestJson(`/trips/${encodeURIComponent(tripId)}/ack`, {
     method: "POST",
     body: JSON.stringify({ completeTrip }),
+  });
+}
+
+export async function getLiveTrainTelemetry(trainNumber: string): Promise<{
+  found: boolean;
+  honestyBadge: HonestyBadge;
+  telemetry: PeerTrainTelemetry | null;
+}> {
+  return requestJson(`/trains/${encodeURIComponent(trainNumber)}/live`, {
+    method: "GET",
+  });
+}
+
+export async function subscribeAlertEmail(
+  email: string,
+  role: "primary" | "backup"
+): Promise<{ subscribed: boolean; role: string; email: string; message: string }> {
+  return requestJson("/alerts/subscribe", {
+    method: "POST",
+    body: JSON.stringify({ email, role }),
   });
 }

@@ -1,210 +1,309 @@
-# FOG MODE — North India Rail Connection Risk & Escalation Board
+# Fog Mode
 
-**Fog Mode** is a serverless AWS + React/Vite railway utility application built for North India winter fog corridors (deployed in AWS `ap-southeast-2`, Sydney). It evaluates real-time connection risk between an incoming train and a connecting train at major North Indian junctions, synthesizes concise **Hindi (`hi-IN`) voice alerts** via Amazon Polly, and escalates unacknowledged alerts from a primary passenger email to a backup family/emergency contact via AWS Step Functions and Amazon SNS.
+**Never miss a winter connecting train to dense fog—or miss your station stop while sleeping.**
+
+**Fog Mode** evaluates real-time connection risk between an incoming train and an onward connecting train across North India's winter fog corridors, forecasts 1-year historical train delay margins, announces live Metro/Railway-style station arrival alerts in Hindi with digit-by-digit clarity, and escalates unacknowledged connection failures from a passenger's primary email to a backup family contact using **AWS Step Functions**, **Amazon Polly**, and **Amazon SNS**.
+
+> Built as a serverless web-first & Capacitor-ready mobile utility in **AWS (`ap-southeast-2`, Sydney)**. Pure deterministic physics and timetable math make every verdict—no LLM guesswork or fabricated alerts.
+
+| | |
+|---|---|
+| **Demo video** | `<Add YouTube / Loom <3 min demo video URL>` |
+| **Live web app** | `<Add AWS Amplify URL>` *(deploy `frontend/` -> `dist/`)* |
+| **Android APK** | [`fog-mode-android-v1.0.0.apk` (GitHub Releases)](https://github.com/sauraviiit/fog-mode/releases/latest) |
+| **Live API (`ap-southeast-2`)** | `https://tyfrj3d6s6.execute-api.ap-southeast-2.amazonaws.com` ([`/stations`](https://tyfrj3d6s6.execute-api.ap-southeast-2.amazonaws.com/stations)) |
+| **Mobile app stack** | Capacitor 6 Android (`frontend/android/`) wrapping React + Vite via `frontend/src/services/` |
+| **AWS Region** | `ap-southeast-2` (Sydney) — serverless & cost-guarded (`BillingMode: PAY_PER_REQUEST`, zero idle compute) |
 
 ---
 
-## Architecture Overview
+## Why Fog Mode Exists
 
-- **Backend (`backend/`)**: AWS SAM (`nodejs24.x`), HTTP API Gateway (with throttling & CORS), 4 Lambda functions (`TripsFunction`, `EvaluateFunction`, `ScheduledPollFunction`, `GenerateVoiceFunction`), DynamoDB (`FogModeTrips` with sparse `ActiveTripsIndex` GSI + `FogModeCache`), private S3 (`FogModeAudioBucket`, `AES256` SSE-S3), Amazon Polly (`Kajal` neural / `Aditi` standard, `hi-IN`), Step Functions (`STANDARD` `EscalationStateMachine`), EventBridge (`rate(15 minutes)` with `PollingEnabled` kill-switch), and Amazon SNS (email-only with `recipientRole` filter policy).
-- **Frontend (`frontend/`)**: React + Vite + TypeScript mobile-first Indian Railway departure-board UI using `VITE_API_URL`, safe-area CSS insets (`env(safe-area-inset-*)`), and platform abstractions in `frontend/src/services/` (`locationService.ts`, `audioService.ts`, `storageService.ts`).
+On North Indian winter trunks (Delhi–Kanpur–Prayagraj–Patna–Howrah), visibility drops below **200 m** overnight while passengers sleep through multi-hour delays, silent railway API stalls, and tight junction platform transfers. Standard live-status apps tell you *where* one train is—they do not answer the two decisions a passenger actually faces at 3:00 AM:
+
+1. **Will my incoming train still make my connecting train across the foot-over-bridge—and if not, who wakes my family up if I miss the alert?**
+2. **Even if my train crawls through dense fog with zero cellular signal, will my phone wake me up in Hindi *before* my station platform arrives?**
+
+### What Makes It Different
+
+- **Code decides, never an AI chatbot.** Visibility thresholds (`< 200 m` dense fog, `< 600 m` moderate fog), Haversine remaining-distance speed caps (`<= 55 km/h`), stale-telemetry drift penalties (`>= 30 min`), and passenger walking buffers (`solo` vs `family`) are pure deterministic rules in [`backend/src/coreLogic.mjs`](backend/src/coreLogic.mjs), unit-tested with `node --test`.
+- **Two-tier human safety escalation.** An `AT_RISK` or `MISSED` transition triggers an AWS Step Functions `STANDARD` state machine that synthesizes a concise Hindi MP3 via Amazon Polly (`Kajal` neural), emails the primary passenger via SNS `FilterPolicy`, waits (`60s` replay / `600s` live) for acknowledgement, and automatically escalates to a backup family contact if unacknowledged.
+- **Metro/Railway PA-grade Hindi voice alerts (GPS + Net).** Combines browser/WebView GPS geofencing (`1,500 m` radius) with 45-second live train telemetry polling to announce train numbers digit-by-digit (`"one three four zero two"`), full train name, departure origin, live delay situation, next station, and platform number.
+- **Crowd-sourced onboard train speed.** When a passenger's GPS detects `>= 18 km/h` (`IN_TRAIN`), live speed/coordinates can publish to `TRAIN_LIVE#{trainNumber}` in DynamoDB (`FogModeCache`, 30-min TTL) so waiting passengers on the platform get fresher estimates.
+- **Explicit honesty badges everywhere.** Every signal displays whether it is **`LIVE`**, **`PRELOADED`**, or **`SIMULATED`**.
 
 ---
 
-## Setup & Deployment (Windows PowerShell, No Docker)
+## Screens & Core Workflows
 
-### 1. Backend: Validate, Build & Deploy (`ap-southeast-2`)
+<table>
+  <tr>
+    <td align="center" valign="top"><img src="frontend/Screenshots/my-train-1.png" width="180" alt="MY TRAIN board with PNBE to NDLS search, saved TRIP 1 (15565 Vaishali Express and 12033 Shatabdi Express) and SAFE pill"><br><sub><b>1. MY TRAIN</b><br>Saved 2-train profile & SAFE verdict</sub></td>
+    <td align="center" valign="top"><img src="frontend/Screenshots/connecting-train-suggestion.png" width="180" alt="SHOW SUGGESTED TRAINS modal ranking PNBE to NDLS 2-train combinations via CNB and DDU"><br><sub><b>2. Smart Connections</b><br>2-train combinations ranked by fog gap</sub></td>
+    <td align="center" valign="top"><img src="frontend/Screenshots/live-train-track.png" width="180" alt="Live train timeline for 15565 Vaishali Express at Gorakhpur Jn Platform 3 with +35m delay"><br><sub><b>3. Live Track Timeline</b><br>Platform, stop timing & delay progress</sub></td>
+    <td align="center" valign="top"><img src="frontend/Screenshots/prediction.png" width="180" alt="Predictions tab showing +68 min 1-year average delay at CNB and 71% recent catch rate"><br><sub><b>4. 1-Year Predictions</b><br>Catch rate & historical margin checks</sub></td>
+  </tr>
+  <tr>
+    <td align="center" valign="top"><img src="frontend/Screenshots/alert.png" width="180" alt="SET ALERT tab showing CURRENT STATION to NEXT STATION countdowns, Hindi voice play and 7 station circles"><br><sub><b>5. SET ALERT (GPS + Net)</b><br>Live countdown & Metro/Rail Hindi PA</sub></td>
+    <td align="center" valign="top"><img src="frontend/Screenshots/set-alert-popup.png" width="180" alt="SELECT ALERT STATIONS modal listing 30 stops with distance km and circular tick toggles"><br><sub><b>6. Station Picker</b><br>Route-ordered stop ticks or every stop</sub></td>
+    <td align="center" valign="top"><img src="frontend/Screenshots/profile-email-alert.png" width="180" alt="FAMILY ALERT profile card with Guest Profile, primary and backup email AWS SNS SUB buttons"><br><sub><b>7. FAMILY ALERT</b><br>Primary & backup SNS email setup</sub></td>
+    <td></td>
+  </tr>
+</table>
+
+| Screen | What It Does | Key Signals & Controls |
+|---|---|---|
+| **MY TRAIN** | Search `From → To` stations with live **Loko** schedules + preloaded catalog fallback; auto-suggests valid 2-train connections where Train 1 arrival < Train 2 departure at the shared junction | `TRIP 1` dual-train board, live arrival/departure countdowns, `Expand` interactive map + stop timeline, speaker delay warning toggle, `SAFE` / `HIGH DELAY` verdict, top-2 `RECENT` cards |
+| **PREDICT** | Loads 1-year historical delay data on demand only for your chosen `Train 1 → Train 2` pair (`NDLS → CNB`, `CNB → PNBE`, etc.) | Historical Train 1 delay vs Train 2 departure gap, **Recent Catch Rate**, **1-Yr Avg T1 Delay**, day-by-day margin breakdown |
+| **ALERT** | Dual-source (**GPS 1.5 km geofence + 45s Mobile Net feed**) station arrival alarm per train | Start→End stop picker (`Stations` green pill) or *Every Station* toggle, live `CURRENT → NEXT` countdown, 7 ordered station circles, 3-tone Metro chime + Hindi PA voice playback |
+| **PROFILE (`FAMILY ALERT`)** | Zero-friction `Login` or `Guest` onboarding for primary + backup email subscriptions | Self-service `POST /alerts/subscribe` SNS email subscription buttons (`primary` / `backup` `FilterPolicy`), GPS Walk vs Train detection settings |
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+  web["Web app<br/>AWS Amplify Hosting<br/>React + Vite + TypeScript"]
+  cap["Capacitor abstraction<br/>frontend/src/services/<br/>GPS, Audio, Storage"]
+  pa["Device PA & GPS<br/>Geolocation 1.5 km geofence<br/>Hindi speechSynthesis"]
+
+  loko["Loko Rail API<br/>Live status, routes,<br/>1-year delay history"]
+  meteo["Open-Meteo API<br/>Live visibility m<br/>& temperature C"]
+
+  apigw["Amazon API Gateway HTTP API<br/>5 req/s rate, 10 burst + CORS"]
+
+  subgraph aws["AWS SAM Stack — ap-southeast-2 Sydney"]
+    trips["TripsFunction<br/>/stations, /trips, /ack,<br/>/trains/live, /alerts/subscribe"]
+    eval["EvaluateFunction<br/>POST /trips/id/evaluate<br/>Physics + Drift + Walk Buffer"]
+    poll["ScheduledPollFunction<br/>ActiveTripsIndex Limit 25"]
+
+    subgraph sfn["Step Functions STANDARD — EscalationStateMachine"]
+      voice["GenerateVoiceAlert<br/>Polly Kajal hi-IN <= 280 chars"]
+      sns1["SendPrimarySNS<br/>recipientRole: primary"]
+      wait["WaitForAck 60s or 600s<br/>CheckAckStatus GetItem"]
+      sns2["SendBackupEscalation<br/>recipientRole: backup"]
+      voice --> sns1 --> wait --> sns2
+    end
+  end
+
+  eb["Amazon EventBridge<br/>rate 15 minutes<br/>PollingEnabled kill-switch"]
+  ddbTrips[("Amazon DynamoDB<br/>FogModeTrips 30d TTL<br/>Sparse ActiveTripsIndex")]
+  ddbCache[("Amazon DynamoDB<br/>FogModeCache<br/>7m weather, 30m peer GPS")]
+  polly["Amazon Polly<br/>neural Kajal hi-IN"]
+  s3[("Amazon S3 Audio Bucket<br/>SSE-S3 AES256, 7d lifecycle")]
+  sns["Amazon SNS<br/>FogModeAlertsTopic<br/>Email FilterPolicy"]
+  cw["Amazon CloudWatch<br/>7-day LogGroups"]
+
+  web & cap -->|"HTTPS JSON"| apigw
+  web -->|"schedules & delays"| loko
+  web --- pa
+
+  apigw --> trips & eval
+  eb -->|"every 15m"| poll
+
+  trips & eval & poll -->|"visibility check"| meteo
+  trips & eval & poll <-->|"trips & state"| ddbTrips
+  trips & eval & poll <-->|"weather & peer speed"| ddbCache
+
+  eval & poll -->|"debounced AT_RISK or MISSED"| voice
+  voice -->|"synthesize MP3"| polly
+  voice -->|"putObject alerts/"| s3
+  trips -.->|"1h presigned GET MP3"| web
+
+  sns1 & sns2 -->|"filtered attributes"| sns
+  wait -.->|"read acknowledged"| ddbTrips
+  trips & eval & poll & voice -.->|"logs 7d TTL"| cw
+```
+
+### AWS Services and the Job Each One Does
+
+| AWS Service | Job in Fog Mode | Implementation |
+|---|---|---|
+| **AWS SAM / CloudFormation** | Entire infrastructure as code in one template | [`backend/template.yaml`](backend/template.yaml) |
+| **Amazon API Gateway (HTTP API)** | Public HTTPS endpoints with CORS and route throttling (`5` req/s rate, `10` burst) | `FogModeHttpApi` in `backend/template.yaml` |
+| **AWS Lambda (`nodejs24.x`)** | `TripsFunction`, `EvaluateFunction`, `ScheduledPollFunction`, `GenerateVoiceFunction` (`256 MB` RAM, `12s` timeout) | [`backend/src/`](backend/src/) |
+| **Amazon DynamoDB** | `PAY_PER_REQUEST` tables: `FogModeTrips` (30-day TTL + sparse `ActiveTripsIndex` GSI) and `FogModeCache` (7-min weather / 30-min peer GPS TTL) | `FogModeTripsTable`, `FogModeCacheTable` |
+| **AWS Step Functions (`STANDARD`)** | Alert orchestration: Polly voice -> Primary SNS -> `WaitForAck` (`60s`/`600s`) -> `CheckAckStatus` -> Backup SNS escalation | `EscalationStateMachine` |
+| **Amazon Polly (`hi-IN`, neural `Kajal`)** | Synthesizes crisp Hindi MP3 alerts (strictly `<= 280` characters per alert; `Aditi` standard option) | [`backend/src/generateVoice.mjs`](backend/src/generateVoice.mjs) |
+| **Amazon S3 (`AES256` SSE-S3)** | Private audio storage with 7-day lifecycle expiry & 1-hour presigned `GetObject` URLs | `FogModeAudioBucket` |
+| **Amazon SNS (Email-only)** | Filtered alerts via `MessageAttributes.recipientRole` (`"primary"` vs `"backup"`) — zero SMS/DLT cost | `FogModeAlertsTopic` |
+| **Amazon EventBridge** | Polls active trips every `15 minutes` (with `PollingEnabled` kill-switch parameter) | `ScheduledPollFunction` schedule |
+| **Amazon CloudWatch Logs** | Explicit 7-day retention `LogGroup` bound to every Lambda via `LoggingConfig` | `TripsLogGroup`, `EvaluateLogGroup`, `ScheduledPollLogGroup`, `GenerateVoiceLogGroup` |
+| **AWS Amplify Hosting** | Builds & hosts `frontend/dist/` over HTTPS | `frontend/` (`VITE_API_URL`) |
+
+### Live AWS Step Functions Proof (`fog-mode-dev-escalation`)
+
+![AWS Step Functions EscalationStateMachine succeeded execution graph showing GenerateVoiceAlert, SendPrimarySNS, WaitForAck, CheckAckStatus, IsAcknowledged and SendBackupEscalation](frontend/Screenshots/aws-stepfunctions.png)
+
+---
+
+## Deterministic Risk Math & Core Rules
+
+Every evaluation runs cleanly in [`backend/src/coreLogic.mjs`](backend/src/coreLogic.mjs) without AI hallucinations:
+
+1. **Live Fog Classification (Open-Meteo)**:
+   - Fetches `current=visibility,temperature_2m,weather_code&hourly=visibility&forecast_hours=1`, cached 7 minutes in DynamoDB (`WEATHER#{stationCode}`).
+   - `< 200 m` -> **`DENSE_FOG`**, `< 600 m` -> **`MODERATE_FOG`**, `>= 600 m` -> **`CLEAR`**.
+2. **Haversine Fog Physics**:
+   - Computes remaining km to the transfer junction. Normal cruising speed ~`95 km/h`; in `DENSE_FOG`, effective speed is capped at `min(gpsSpeedKmh || 55, 55)` km/h (`fogPenaltyMin` = projected time minus normal time; non-GPS fallback adds `+25m` dense / `+10m` moderate).
+3. **Patchy Data Drift**:
+   - When `lastApiUpdateAgeMin >= 30`, sets `staleDataWarning = true` and adds `round(lastApiUpdateAgeMin * 0.4)` minutes in foggy conditions.
+4. **Platform Walking Buffer**:
+   - Uses junction geometry from [`backend/data/stations.json`](backend/data/stations.json) (`maxWalkMeters`): `solo` (`1.15 m/s` + `7m` bridge exit), `family` (`0.70 m/s` + `10m` bridge exit), or `GPS_WALK_AUTO` when live walking speed (`1–9 km/h`) is measured.
+5. **Verdict & Guardrails**:
+   - `remainingMarginMin = scheduledGapMin - (reportedDelayMin + fogPenaltyMin + staleDriftMin)`.
+   - `< platformBufferMin` -> **`MISSED`**, `< platformBufferMin + 15` -> **`AT_RISK`**, else **`SAFE`**.
+   - Step Functions triggers only on transition into `AT_RISK`/`MISSED` (or `AT_RISK -> MISSED`), debounced in DynamoDB with deterministic execution names and a hard cap (`MaxAlertCount = 3`).
+
+---
+
+## Honesty & Known Limits
+
+Every card in Fog Mode explicitly states what is real versus preloaded or simulated:
+
+1. **`LIVE`**:
+   - **Weather**: Real-time Open-Meteo API visibility and temperature cached in DynamoDB (`LIVE_OPEN_METEO`).
+   - **GPS & Speed**: Browser/WebView Geolocation (`locationService.ts`) with consecutive-fix speed auto-classification (`WALKING` vs `IN_TRAIN`).
+   - **Train Running & Delay Feeds**: Fetched from **Loko** (`https://lokox.devh.in`) with a 60-second client cache when live train numbers match; **onboard passenger telemetry** (`TRAIN_LIVE#`) is shared in DynamoDB only when opted in and moving at `>= 15 km/h`.
+   - **Cloud Escalation**: Real DynamoDB writes, Step Functions executions, Amazon Polly MP3 synthesis to private S3, and Amazon SNS email delivery.
+2. **`PRELOADED`**:
+   - **7 Major North India Junctions** (`CNB`, `NDLS`, `PNBE`, `GWL`, `PRYJ`, `DDU`, `LKO`) in [`backend/data/stations.json`](backend/data/stations.json) with coordinates, platform counts, approximate `maxWalkMeters`, and representative rescue connecting trains.
+   - **Catalog Fallback** (`frontend/src/data/trainCatalog.ts`) used only if live Loko route lookup is unreachable.
+   - **Limit**: Preloaded rescue train tables do **not** check live IRCTC ticket/berth availability.
+3. **`SIMULATED`**:
+   - **Delhi (`NDLS`) → Kanpur (`CNB`) 11-Waypoint GPS Replay** (`frontend/src/data/delhiKanpurTrail.ts`): lets anyone verify dense fog slowdown (`< 200 m`), 40-minute stale telemetry drift, and real AWS Step Functions escalation without waiting for winter fog (`weatherSource: "SIMULATED_OVERRIDE"`).
+4. **Known Operational Limits**:
+   - Browser background tabs and locked phones may throttle Web Geolocation and `speechSynthesis`; wrapping `frontend/src/services/` with Capacitor background-geolocation and native TTS is the documented post-hackathon mobile step.
+   - SNS uses email subscriptions only (no SMS/DLT sender); contacts must confirm their AWS SNS subscription email once before alerts deliver.
+
+---
+
+## Cost Safety & Privacy
+
+Built to stay near **$0** under AWS Free Tier / hackathon credits:
+
+| Guardrail | Limit / Enforcement |
+|---|---|
+| **Serverless-only resources** | Zero EC2, RDS, Aurora, NAT Gateway, VPC endpoints, Load Balancers, Bedrock/SageMaker, SMS/Pinpoint, or custom KMS keys (`AES256` SSE-S3 only) |
+| **API Gateway throttle** | `ThrottlingRateLimit: 5` req/s, `ThrottlingBurstLimit: 10` |
+| **DynamoDB efficiency** | `PAY_PER_REQUEST`, sparse `ActiveTripsIndex` query (`Limit: 25`, zero `Scan`), 7-min cache TTL, 30-day trip TTL |
+| **Loop & Polly caps** | `MaxAlertCount: 3` escalations per trip, transition debouncing, `<= 280` char Polly cap, 7-day S3 `alerts/` lifecycle |
+| **Logging & polling** | 7-day CloudWatch log retention per Lambda + `PollingEnabled=false` EventBridge kill-switch |
+| **Privacy** | Only saved email contacts (kept for SNS/DynamoDB trip alerts with 30-day TTL) and optional train telemetry; no user tracking analytics or third-party ad SDKs |
+
+---
+
+## Repository Layout
+
+```text
+backend/
+  data/stations.json         # 7 North India junctions + walk geometry + rescue trains
+  src/coreLogic.mjs          # Pure risk math, Open-Meteo client, guardrails (no AWS SDK dependency)
+  src/awsClients.mjs         # DynamoDB, S3, Step Functions, SNS helpers + CORS wrapper
+  src/trips.mjs              # /stations, /trips, /trips/{id}/ack, /trains/{num}/live, /alerts/subscribe
+  src/evaluate.mjs           # POST /trips/{tripId}/evaluate + Step Functions trigger
+  src/scheduledPoll.mjs      # EventBridge 15-min active trip monitor (Limit: 25)
+  src/generateVoice.mjs      # Amazon Polly Kajal hi-IN MP3 generator -> S3 presigned URL
+  tests/coreLogic.test.mjs   # Node built-in unit test suite (7/7 passing)
+  template.yaml              # Complete AWS SAM Infrastructure-as-Code stack
+frontend/
+  src/services/              # Capacitor-ready platform layer (locationService, audioService, storageService)
+  src/components/            # MY TRAIN, PREDICT, ALERT (Metro/Rail PA), PROFILE (Family Alert), Replay UI
+  src/data/                  # Preloaded train catalog & Delhi->Kanpur 11-waypoint GPS trail
+  android/                   # Capacitor 6 Android Studio native project (APK built with Gradle 8.2.1)
+  Screenshots/               # App screenshots & AWS Step Functions execution proof
+```
+
+---
+
+## Run, Test & Deploy (Windows PowerShell, No Docker)
+
+Prerequisites: **Node.js >= 20**, **AWS CLI v2**, **AWS SAM CLI** (configured for `ap-southeast-2`).
+
+### 1. Run Verification Tests & Build
+
+```powershell
+# Backend deterministic risk engine tests (7/7 unit tests)
+npm --prefix backend test
+
+# Frontend TypeScript strict check + Vite production bundle
+npm --prefix frontend run build
+
+# Validate & lint AWS SAM template
+sam validate -t backend/template.yaml --region ap-southeast-2 --lint
+```
+
+### 2. Deploy Backend (`ap-southeast-2`)
 
 ```powershell
 cd backend
-sam validate -t template.yaml --region ap-southeast-2
-sam validate -t template.yaml --region ap-southeast-2 --lint
 sam build -t template.yaml
 sam deploy --guided
 ```
 
-Recommended `sam deploy --guided` values:
-- **Stack Name**: `fog-mode-dev`
-- **AWS Region**: `ap-southeast-2`
-- **AllowedOrigins**: `*` *(once Amplify is deployed, update to comma-separated origins **with no spaces**, e.g. `http://localhost:5173,https://main.xxx.amplifyapp.com`)*
-- **PollingEnabled**: `true`
-- **PollyVoiceId**: `Kajal` *(supported in `ap-southeast-2` for `hi-IN` with `neural` engine; `Aditi` uses `standard`)*
-- **MaxAlertCount**: `3`
+Recommended parameters:
+- **Stack Name:** `fog-mode-dev`
+- **AWS Region:** `ap-southeast-2`
+- **AllowedOrigins:** `*` *(tighten to your Amplify URL + `http://localhost:5173` with no spaces once live)*
+- **PollingEnabled:** `true`
+- **PollyVoiceId:** `Kajal`
+- **MaxAlertCount:** `3`
 
-Save the `ApiUrl` and `AlertsTopicArn` outputs printed at the end of `sam deploy`.
-
-### 2. Subscribe Primary & Backup Emails to `FogModeAlertsTopic`
-
-Step Functions publishes step-1 alerts with `recipientRole = "primary"` and unacknowledged escalations with `recipientRole = "backup"`. Use SNS `FilterPolicy` so the backup contact is only emailed if the primary user does not acknowledge within `waitSeconds` (`60s` in `GPS_REPLAY`, `600s` in `LIVE`).
-
-Run in Windows PowerShell:
+Subscribe test contacts (or use the in-app **PROFILE → Alert Email → SUB** buttons) and click **Confirm subscription** in both emails:
 
 ```powershell
 $TopicArn = "PASTE_ALERTS_TOPIC_ARN_HERE"
+'{"FilterPolicy":"{\"recipientRole\":[\"primary\"]}"}' | Set-Content -Encoding ascii primary-attr.json
+aws sns subscribe --topic-arn $TopicArn --protocol email --notification-endpoint "primary@example.com" --attributes file://primary-attr.json
 
-# Primary contact (step-1 alert)
-aws sns subscribe --topic-arn $TopicArn --protocol email --notification-endpoint "primary@example.com" --attributes '{\"FilterPolicy\":\"{\\\"recipientRole\\\":[\\\"primary\\\"]}\"}'
-
-# Backup contact (unacknowledged escalation only)
-aws sns subscribe --topic-arn $TopicArn --protocol email --notification-endpoint "backup@example.com" --attributes '{\"FilterPolicy\":\"{\\\"recipientRole\\\":[\\\"backup\\\"]}\"}'
+'{"FilterPolicy":"{\"recipientRole\":[\"backup\"]}"}' | Set-Content -Encoding ascii backup-attr.json
+aws sns subscribe --topic-arn $TopicArn --protocol email --notification-endpoint "backup@example.com" --attributes file://backup-attr.json
+Remove-Item primary-attr.json, backup-attr.json
 ```
 
-> Confirm both **AWS Notification - Subscription Confirmation** emails in your inboxes before testing Step Functions alerts.
-
-### 3. Frontend: Local Dev & AWS Amplify Build
+### 3. Run Frontend Locally / Host on AWS Amplify
 
 ```powershell
 cd frontend
-npm install
-'VITE_API_URL=https://YOUR_API_ID.execute-api.ap-southeast-2.amazonaws.com' | Set-Content .env.local
+npm ci
+'VITE_API_URL=https://tyfrj3d6s6.execute-api.ap-southeast-2.amazonaws.com' | Set-Content .env.local
 npm run dev
 ```
 
-For production build / AWS Amplify Hosting:
-- **App root**: `frontend`
-- **Build command**: `npm ci && npm run build`
-- **Output directory**: `dist`
-- **Environment variable**: `VITE_API_URL` = your `ApiUrl` from `sam deploy`
+For **AWS Amplify Hosting**: connect repo -> set app root `frontend`, build output `dist`, and environment variable `VITE_API_URL` = your `ApiUrl`.
 
----
+### 4. Build Android APK & Wrap iOS (Capacitor)
 
-## Honesty & Limitations
-
-Every metric card on the Fog Mode board displays an explicit honesty badge (`LIVE`, `PRELOADED`, or `SIMULATED`):
-
-1. **`LIVE`**:
-   - **Weather**: Live Open-Meteo API (`current=visibility,temperature_2m,weather_code&hourly=visibility&forecast_hours=1`) cached for 7 minutes in `FogModeCache`.
-   - **Device GPS**: Real browser/WebView Geolocation (`navigator.geolocation` via `locationService.ts`) when running in `LIVE` mode.
-   - **AWS Pipeline**: Real DynamoDB persistence, Step Functions (`STANDARD`) execution, Amazon Polly `hi-IN` synthesis to private S3 presigned URLs, and Amazon SNS email delivery.
-2. **`PRELOADED`**:
-   - **Junction & Rescue Data**: `backend/data/stations.json` holds 7 preloaded North India junctions (`CNB`, `NDLS`, `PNBE`, `GWL`, `PRYJ`, `DDU`, `LKO`) with coordinates, platform counts, approximate `maxWalkMeters`, and representative rescue connecting trains.
-   - **Limitation**: Preloaded rescue train tables do **not** query live IRCTC/NTES seat availability or real-time Indian Railways train running status APIs (`reportedDelayMin` is user-supplied, polled, or simulated).
-3. **`SIMULATED`**:
-   - **Delhi → Kanpur GPS Replay (`GPS_REPLAY`)**: `frontend/src/data/delhiKanpurTrail.ts` provides an 11-waypoint trail from `NDLS` to `CNB` with simulated speed drops, replay-only `overrideVisibilityMeters` (`weatherSource: "SIMULATED_OVERRIDE"`), and simulated 40+ minute stale API telemetry gaps to demonstrate fog physics and real AWS Step Functions escalation without sitting on a delayed winter train.
-
----
-
-## Post-Hackathon Mobile App (Capacitor Wrap Steps)
-
-The frontend is structured to wrap into native Android and iOS builds without rewriting UI components. All platform-specific calls live in `frontend/src/services/` (`locationService.ts`, `audioService.ts`, `storageService.ts`).
-
-Run these commands after the hackathon when ready to build mobile binaries:
+The Capacitor Android project (`frontend/android/`) is already generated with runtime location permissions and app icons:
 
 ```powershell
 cd frontend
-npm install @capacitor/core @capacitor/cli
-npx cap init "Fog Mode" "com.fogmode.app" --web-dir dist
-npx cap add android
-npx cap add ios
 npm run build
-npx cap sync
+npx cap sync android
+cd android
+.\gradlew.bat assembleDebug
+# Output: frontend\android\app\build\outputs\apk\debug\app-debug.apk
 ```
 
-Then optionally install `@capacitor/geolocation` and `@capacitor/preferences` and swap the implementations inside `frontend/src/services/locationService.ts` and `frontend/src/services/storageService.ts`.
+For iOS (on macOS): `cd frontend && npx cap add ios && npm run build && npx cap sync ios`.
+
+### 5. Post-Hackathon Cleanup
+
+```powershell
+# Pause 15-minute polling without deleting stack
+cd backend
+sam deploy --parameter-overrides PollingEnabled=false --no-confirm-changeset
+
+# Full deletion when finished
+aws s3 rm "s3://PASTE_AUDIO_BUCKET_NAME_HERE" --recursive
+sam delete --stack-name fog-mode-dev --region ap-southeast-2
+```
 
 ---
 
-## Cost Safety & Cleanup
+## Data Attribution & AI Tools Used
 
-Built-in AWS cost guardrails keep idle/demo spend near `$0`:
-- **Serverless-only stack**: Zero EC2, RDS, NAT Gateway, VPC endpoints, CloudFront, Bedrock, SMS, or custom KMS keys.
-- **DynamoDB**: `PAY_PER_REQUEST`, sparse `ActiveTripsIndex` query (`Limit: 25`, zero `Scan`), 7-minute TTL on `FogModeCache`, and 30-day TTL on `FogModeTrips`.
-- **Lambda & API Gateway**: `256 MB` RAM, `12–15s` timeouts, explicit 7-day CloudWatch `LogGroup` retention per Lambda, and `HttpApi` throttling (`5` req/s rate, `10` burst).
-- **Step Functions, Polly & S3**: Transition debouncing + `maxAlertCount` cap (`3`), deterministic execution names (`${tripId}-${status}-${hourBucket}`), `280`-character Polly text cap, and S3 `7`-day expiration on `alerts/`.
-- **SNS**: Email subscriptions only (no SMS/DLT charges).
-
-### Post-Hackathon Cleanup Commands
-1. **Set a `$5` AWS Budget Alert** in **AWS Billing & Cost Management → Budgets → Create budget** (Monthly cost budget `$5.00` with email alert).
-2. **Disable 15-minute polling without deleting the app**:
-   ```powershell
-   cd backend
-   sam deploy --parameter-overrides PollingEnabled=false --no-confirm-changeset
-   ```
-3. **Delete the entire AWS stack when finished**:
-   ```powershell
-   # Empty the audio bucket first if Polly generated MP3 files
-   aws s3 rm "s3://PASTE_AUDIO_BUCKET_NAME_HERE" --recursive
-   sam delete --stack-name fog-mode-dev --region ap-southeast-2
-   ```
-
----
-
-## PowerShell End-to-End Test Checklist
-
-Set your deployed `ApiUrl` once in PowerShell:
-
-```powershell
-$ApiUrl = "https://YOUR_API_ID.execute-api.ap-southeast-2.amazonaws.com"
-```
-
-### 1. Check Preloaded Stations (`GET /stations`)
-```powershell
-(Invoke-RestMethod "$ApiUrl/stations").stations | Select-Object code, name, platformCount, maxWalkMeters
-```
-Expected: 7 stations (`CNB`, `NDLS`, `PNBE`, `GWL`, `PRYJ`, `DDU`, `LKO`).
-
-### 2. Create a `GPS_REPLAY` Trip (`POST /trips`)
-```powershell
-$body = @{
-  incomingTrain = "12302 Howrah Rajdhani"
-  connectingTrain = "12418 Prayagraj Exp"
-  transferStationCode = "CNB"
-  scheduledGapMin = 55
-  travelerType = "solo"
-  primaryContact = "primary@example.com"
-  backupContact = "backup@example.com"
-  mode = "GPS_REPLAY"
-} | ConvertTo-Json
-
-$created = Invoke-RestMethod -Uri "$ApiUrl/trips" -Method Post -ContentType "application/json" -Body $body
-$TripId = $created.trip.tripId
-$created.trip | Select-Object tripId, status, remainingMarginMin, platformBufferMin
-```
-Expected: HTTP `201`, initial status evaluated (`SAFE` if live `CNB` visibility is clear).
-
-### 3. Trigger Dense Fog + Stale API Gap (`POST /trips/{tripId}/evaluate`)
-```powershell
-$evalBody = @{
-  mode = "GPS_REPLAY"
-  currentLat = 26.7847
-  currentLon = 79.0215
-  gpsSpeedKmh = 38
-  reportedDelayMin = 28
-  overrideVisibilityMeters = 95
-  lastApiUpdateAgeMin = 40
-} | ConvertTo-Json
-
-$evalRes = Invoke-RestMethod -Uri "$ApiUrl/trips/$TripId/evaluate" -Method Post -ContentType "application/json" -Body $evalBody
-$evalRes.evaluation | Select-Object status, remainingMarginMin, fogPenaltyMin, staleDriftMin, weatherSource
-$evalRes.escalation
-```
-Expected:
-- `status` transitions to `MISSED`, `weatherSource` = `SIMULATED_OVERRIDE`, `staleDriftMin` = `16`.
-- `escalation.triggered` = `True`, `waitSeconds` = `60`.
-- Primary email receives the alert with `Polly Voice Alert MP3` link and `rescueTrains`.
-
-### 4. Verify Polly Presigned Audio URL (`GET /trips/{tripId}`)
-Wait ~4 seconds for `GenerateVoiceAlert` to finish, then fetch the trip:
-```powershell
-Start-Sleep -Seconds 4
-$tripCheck = (Invoke-RestMethod "$ApiUrl/trips/$TripId").trip
-$tripCheck | Select-Object status, alertCount, pollyVoiceId, pollyAudioUrl
-```
-Expected: `pollyAudioUrl` populated (`https://...s3.ap-southeast-2.amazonaws.com/...`). Open it in a browser or play it in the UI to verify HTTP `200` (not `403`).
-
-### 5. Test Escalation vs Acknowledge (`POST /trips/{tripId}/ack`)
-- **To test Backup Escalation**: Wait >60 seconds without calling `/ack` and confirm your backup email receives `URGENT BACKUP ESCALATION`.
-- **To test Acknowledge & Complete** (stops escalation and clears `activeFlag`):
-```powershell
-$ackBody = @{ completeTrip = $true } | ConvertTo-Json
-Invoke-RestMethod -Uri "$ApiUrl/trips/$TripId/ack" -Method Post -ContentType "application/json" -Body $ackBody | Select-Object -ExpandProperty trip | Select-Object tripId, status, acknowledged, tripCompleted
-```
-Expected: `acknowledged = True`, `tripCompleted = True`, `status = COMPLETED`, and the trip no longer appears in `GET /trips` (while `GET /trips/$TripId` still returns it).
-
-### 6. Verify Active Trips Query (`GET /trips`) & Frontend Build
-```powershell
-Invoke-RestMethod "$ApiUrl/trips"
-cd ..\frontend
-npm run build
-```
-Expected: `GET /trips` returns only active trips (`Limit: 25`), and `npm run build` compiles `frontend/dist/` cleanly.
+- **Weather visibility & temperature:** [Open-Meteo](https://open-meteo.com/) (CC BY 4.0)
+- **Live train schedules & 1-year delay lookups:** [Loko Rail API](https://lokox.devh.in)
+- **Development tooling:** Built with AI-assisted coding (`Antigravity` coding assistant), reviewed and tested locally against AWS SAM & Node test runner. Zero runtime LLMs are used in the deployed application.
