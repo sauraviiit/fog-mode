@@ -9,7 +9,7 @@
 | | |
 |---|---|
 | **Demo video** | `<Add YouTube / Loom <3 min demo video URL>` |
-| **Live web app** | `<Add AWS Amplify URL>` *(deploy `frontend/` -> `dist/`)* |
+| **Live web app** | https://main.d16v5o0tmdbr5o.amplifyapp.com *(AWS Amplify Hosting, `ap-southeast-2`)* |
 | **Android APK** | [`fog-mode-android-v1.0.0.apk` (GitHub Releases)](https://github.com/sauraviiit/fog-mode/releases/latest) |
 | **Live API (`ap-southeast-2`)** | `https://tyfrj3d6s6.execute-api.ap-southeast-2.amazonaws.com` ([`/stations`](https://tyfrj3d6s6.execute-api.ap-southeast-2.amazonaws.com/stations)) |
 | **Mobile app stack** | Capacitor 6 Android (`frontend/android/`) wrapping React + Vite via `frontend/src/services/` |
