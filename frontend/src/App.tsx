@@ -43,6 +43,12 @@ import type {
   Station,
   TripRecord,
 } from "./types";
+import {
+  fetchLiveOpenMeteoFog,
+  resolveHubTarget,
+  weatherSnapshotToUiInfo,
+  type LiveFogUiInfo,
+} from "./utils/fogWeather";
 
 function computeGapMinutes(leg1: PickedTrainLeg, leg2: PickedTrainLeg): number {
   if (leg1.arriveEpochSec && leg2.departEpochSec) {
@@ -126,6 +132,7 @@ export function App() {
   const [tripCreatedMessage, setTripCreatedMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [fetchedFog, setFetchedFog] = useState<LiveFogUiInfo | null>(null);
 
   const searchTopRef = useRef<HTMLDivElement | null>(null);
   const lastAutoPlayedUrlRef = useRef<string | null>(null);
@@ -147,6 +154,49 @@ export function App() {
     setTrips(res.trips);
     return res.trips;
   }, []);
+
+  const fogHubTarget = resolveHubTarget(
+    (!draftTrain1 && !draftTrain2 ? activeTrip?.transferStationCode : undefined) ||
+      draftTrain1?.transferStationCode ||
+      draftTrain1?.toCode ||
+      draftTrain2?.fromCode ||
+      activeTrip?.transferStationCode ||
+      "CNB",
+    stations
+  );
+
+  const refreshLiveFog = useCallback(
+    async (forceRefresh = false) => {
+      try {
+        const info = await fetchLiveOpenMeteoFog(
+          fogHubTarget.code,
+          fogHubTarget.name,
+          fogHubTarget.lat,
+          fogHubTarget.lon,
+          forceRefresh
+        );
+        setFetchedFog(info);
+      } catch {
+        // Ignore transient weather fetch errors
+      }
+    },
+    [fogHubTarget.code, fogHubTarget.name, fogHubTarget.lat, fogHubTarget.lon]
+  );
+
+  useEffect(() => {
+    void refreshLiveFog(false);
+  }, [refreshLiveFog]);
+
+  const displayFog: LiveFogUiInfo | null =
+    !draftTrain1 && !draftTrain2 && activeTrip?.weather
+      ? weatherSnapshotToUiInfo(
+          activeTrip.weather,
+          activeTrip.transferStationCode || fogHubTarget.code,
+          activeTrip.transferStationName || fogHubTarget.name,
+          fogHubTarget.lat,
+          fogHubTarget.lon
+        )
+      : fetchedFog;
 
   useEffect(() => {
     if (!apiConfigured) return;
@@ -724,7 +774,7 @@ export function App() {
   return (
     <div className="mobile-viewport-bg">
       <div className="mobile-app-frame">
-        <TopAppBar />
+        <TopAppBar fog={displayFog} onRefreshFog={() => void refreshLiveFog(true)} />
 
         <main className="mobile-main-scroll">
           {!apiConfigured && (
@@ -807,6 +857,7 @@ export function App() {
                 onSaveDraftTrip={handleSaveDraftTrip}
                 onClearDraft={handleClearDraftTrip}
                 voiceAlertEnabled={Boolean(prefs.tripVoiceAlertEnabled)}
+                fog={displayFog}
                 onToggleVoiceAlert={() =>
                   handleUpdatePrefs({
                     ...prefs,

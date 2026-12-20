@@ -1,5 +1,7 @@
 export type HonestyBadge = "LIVE" | "PRELOADED" | "SIMULATED";
 
+export type FogSeverity = "DENSE_FOG" | "MODERATE_FOG" | "CLEAR";
+
 export type TripStatus = "SAFE" | "AT_RISK" | "MISSED" | "COMPLETED" | "ARCHIVED";
 
 export type TravelerType = "solo" | "family";

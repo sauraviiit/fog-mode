@@ -3561,6 +3561,157 @@ textarea {
   background: #dbeafe;
 }
 
+/* ==================== HEADER LIVE FOG PILL & DRAWER ==================== */
+.header-fog-pill {
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  border: 1px solid;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.header-fog-pill:hover {
+  transform: scale(1.03);
+}
+
+.header-fog-pill.dense {
+  background: #991b1b;
+  color: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.header-fog-pill.moderate {
+  background: #92400e;
+  color: #fef3c7;
+  border-color: #fcd34d;
+}
+
+.header-fog-pill.clear {
+  background: #ecfdf5;
+  color: #065f46;
+  border-color: #6ee7b7;
+}
+
+.fog-drawer-card {
+  width: min(380px, 92vw);
+  background: #ffffff;
+  color: #0f172a;
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fog-drawer-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.fog-drawer-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: #0b5394;
+}
+
+.fog-drawer-src {
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: #047857;
+}
+
+.fog-drawer-close {
+  border: 1px solid #cbd5e1;
+  background: #f8fafc;
+  color: #334155;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fog-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.fog-drawer-stat {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fog-drawer-stat span {
+  font-size: 0.62rem;
+  font-weight: 700;
+  color: #64748b;
+  letter-spacing: 0.04em;
+}
+
+.fog-drawer-stat strong {
+  font-size: 0.86rem;
+  color: #0f172a;
+}
+
+.fog-drawer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.68rem;
+  color: #64748b;
+}
+
+.fog-drawer-refresh {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #0b5394;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* ==================== SLIM WEATHER STRIP INSIDE TRIP CARD ==================== */
+.blue-fog-strip {
+  background: rgba(9, 25, 56, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #e0f2fe;
+  border-radius: 10px;
+  padding: 5px 9px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.blue-fog-empty-hint {
+  color: rgba(224, 242, 254, 0.85);
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 0.64rem;
+  font-weight: 600;
+  text-align: center;
+}
+
 .trip-status-simple-btn {
   display: inline-flex;
   align-items: center;

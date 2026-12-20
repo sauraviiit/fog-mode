@@ -13,6 +13,7 @@ import {
   buildTripDecisionTrace,
   downloadDecisionTraceJson,
 } from "../utils/auditTrace";
+import type { LiveFogUiInfo } from "../utils/fogWeather";
 import { LiveTrainTimeline } from "./LiveTrainTimeline";
 import type { AlertTrainSeed } from "./StationAlertSetupModal";
 import { dateTimeToEpochMin, formatShortDate, formatTime12h } from "./TrainPickerModal";
@@ -37,6 +38,7 @@ interface Props {
   onSaveDraftTrip: () => Promise<void>;
   onClearDraft?: () => void;
   voiceAlertEnabled?: boolean;
+  fog?: LiveFogUiInfo | null;
   onToggleVoiceAlert?: () => void;
   onSendToPredict?: (leg1: PickedTrainLeg, leg2: PickedTrainLeg | null) => void;
   onOpenTripAlertSetup?: (seeds: AlertTrainSeed[]) => void;
@@ -149,6 +151,7 @@ export function TripBoardTable({
   onSaveDraftTrip,
   onClearDraft,
   voiceAlertEnabled = false,
+  fog = null,
   onToggleVoiceAlert,
   onSendToPredict,
   onOpenTripAlertSetup,
@@ -836,6 +839,34 @@ export function TripBoardTable({
         {hasDraft && draftTrain1 && !draftTrain2 && directOnlySkipped && (
           <div className="blue-validation-note mono">
             Direct train mode selected — tap ✓ at top right to save {profileTitle}.
+          </div>
+        )}
+
+        {/* Compact 1-line Weather Strip / Empty Hint */}
+        {hasDraft || isSavedTrip ? (
+          <div className="blue-fog-strip mono">
+            <span>
+              {fog?.fogSeverity === "CLEAR" ? "⛅" : "🌫"}{" "}
+              {fog?.stationCode || transferCode} Visibility:{" "}
+              {fog?.visibilityMeters !== null && fog?.visibilityMeters !== undefined
+                ? `${fog.visibilityMeters} m`
+                : "--"}{" "}
+              (
+              {fog?.fogSeverity === "DENSE_FOG"
+                ? "Dense Fog"
+                : fog?.fogSeverity === "MODERATE_FOG"
+                  ? "Mod Fog"
+                  : "Clear"}
+              ) ·{" "}
+              {fog?.temperatureC !== null && fog?.temperatureC !== undefined
+                ? `${Math.round(fog.temperatureC)}°C`
+                : "--"}{" "}
+              · Max ~{fog?.speedCapKmh ?? 95} km/h
+            </span>
+          </div>
+        ) : (
+          <div className="blue-fog-empty-hint mono">
+            ⛅ Live Open-Meteo Fog Check · North India Corridors
           </div>
         )}
 
