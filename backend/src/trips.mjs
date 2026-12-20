@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { GetObjectCommand } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { SubscribeCommand } from "@aws-sdk/client-sns";
 import {
   STATIONS,
   evaluateTripRisk,
@@ -7,21 +10,34 @@ import {
   getStationWeather,
 } from "./coreLogic.mjs";
 import {
+  ALERTS_TOPIC_ARN,
+  AUDIO_BUCKET,
   CACHE_TABLE,
   TRIPS_TABLE,
   ddbDocClient,
+  getPeerTrainTelemetry,
   jsonResponse,
   parseJsonBody,
   persistAndMaybeEscalate,
+  s3Client,
+  snsClient,
+  withCors,
 } from "./awsClients.mjs";
 
 const THIRTY_DAYS_SEC = 30 * 24 * 60 * 60;
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const POLLY_RESIGN_AGE_MS = 45 * 60 * 1000;
+const PRESIGNED_URL_TTL_SECONDS = 3600;
 
 /**
  * Router for /stations, /trips, /trips/{tripId}, and /trips/{tripId}/ack.
  */
 export async function handler(event) {
+  const response = await routeRequest(event);
+  return withCors(event, response);
+}
+
+async function routeRequest(event) {
   try {
     const method = event?.requestContext?.http?.method ?? event?.httpMethod ?? "GET";
     const routeKey = event?.routeKey ?? `${method} ${event?.rawPath ?? ""}`;
@@ -34,16 +50,33 @@ export async function handler(event) {
       });
     }
 
+    if (method === "GET" && event?.pathParameters?.trainNumber && routeKey.includes("/trains/")) {
+      const peer = await getPeerTrainTelemetry(event.pathParameters.trainNumber);
+      return jsonResponse(200, {
+        found: Boolean(peer),
+        honestyBadge: peer ? "LIVE" : "PRELOADED",
+        telemetry: peer,
+      });
+    }
+
+    if (method === "POST" && routeKey.includes("/alerts/subscribe")) {
+      return await subscribeAlertEmail(event);
+    }
+
     if (method === "POST" && (routeKey === "POST /trips" || routeKey.endsWith("/trips"))) {
       return await createTrip(event);
     }
 
     if (method === "GET" && (routeKey === "GET /trips" || routeKey.endsWith("/trips"))) {
-      return await listTrips();
+      return await listTrips(event);
     }
 
     if (method === "GET" && tripId && !routeKey.endsWith("/ack")) {
       return await getTrip(tripId);
+    }
+
+    if (method === "DELETE" && tripId) {
+      return await deleteTrip(tripId, event);
     }
 
     if (method === "POST" && tripId && routeKey.endsWith("/ack")) {
@@ -86,6 +119,7 @@ async function createTrip(event) {
 
   const travelerType = body.travelerType === "family" ? "family" : "solo";
   const mode = body.mode === "GPS_REPLAY" ? "GPS_REPLAY" : "LIVE";
+  const clientId = String(body.clientId ?? "anonymous").trim().slice(0, 80) || "anonymous";
   const primaryContact = String(body.primaryContact ?? "").trim();
   const backupContact = String(body.backupContact ?? "").trim();
 
@@ -96,6 +130,7 @@ async function createTrip(event) {
 
   const initialTrip = {
     tripId,
+    clientId,
     incomingTrain,
     connectingTrain,
     transferStationCode: station.code,
@@ -162,15 +197,27 @@ async function createTrip(event) {
   });
 }
 
-async function listTrips() {
+async function listTrips(event) {
+  const clientId = String(event?.queryStringParameters?.clientId ?? "").trim();
+
   const res = await ddbDocClient.send(
     new QueryCommand({
       TableName: TRIPS_TABLE,
       IndexName: "ActiveTripsIndex",
       KeyConditionExpression: "activeFlag = :active",
-      ExpressionAttributeValues: {
-        ":active": "ACTIVE",
-      },
+      ...(clientId
+        ? {
+            FilterExpression: "clientId = :cid",
+            ExpressionAttributeValues: {
+              ":active": "ACTIVE",
+              ":cid": clientId,
+            },
+          }
+        : {
+            ExpressionAttributeValues: {
+              ":active": "ACTIVE",
+            },
+          }),
       ScanIndexForward: false,
       Limit: 25,
     })
@@ -194,7 +241,71 @@ async function getTrip(tripId) {
     return jsonResponse(404, { error: "Trip not found", tripId });
   }
 
-  return jsonResponse(200, { trip: res.Item });
+  const trip = res.Item;
+
+  // Refresh expired S3 presigned Polly audio URL (1h TTL) if MP3 key still exists in S3
+  if (trip.pollyS3Key && AUDIO_BUCKET) {
+    const generatedMs = trip.pollyGeneratedAt ? new Date(trip.pollyGeneratedAt).getTime() : 0;
+    const isStaleUrl =
+      !trip.pollyAudioUrl || !generatedMs || Date.now() - generatedMs > POLLY_RESIGN_AGE_MS;
+    if (isStaleUrl) {
+      try {
+        const freshUrl = await getSignedUrl(
+          s3Client,
+          new GetObjectCommand({
+            Bucket: AUDIO_BUCKET,
+            Key: trip.pollyS3Key,
+          }),
+          { expiresIn: PRESIGNED_URL_TTL_SECONDS }
+        );
+        const nowIso = new Date().toISOString();
+        await ddbDocClient.send(
+          new UpdateCommand({
+            TableName: TRIPS_TABLE,
+            Key: { tripId },
+            UpdateExpression: "SET pollyAudioUrl = :url, pollyGeneratedAt = :ts, updatedAt = :ts",
+            ExpressionAttributeValues: {
+              ":url": freshUrl,
+              ":ts": nowIso,
+            },
+          })
+        );
+        trip.pollyAudioUrl = freshUrl;
+        trip.pollyGeneratedAt = nowIso;
+      } catch (err) {
+        console.warn("Failed to re-sign Polly S3 URL:", err?.message);
+      }
+    }
+  }
+
+  return jsonResponse(200, { trip });
+}
+
+async function deleteTrip(tripId, event) {
+  const clientId = String(event?.queryStringParameters?.clientId ?? "").trim();
+  const existing = await ddbDocClient.send(
+    new GetCommand({
+      TableName: TRIPS_TABLE,
+      Key: { tripId },
+    })
+  );
+
+  if (!existing.Item) {
+    return jsonResponse(404, { error: "Trip not found", tripId });
+  }
+
+  if (clientId && existing.Item.clientId && existing.Item.clientId !== clientId) {
+    return jsonResponse(403, { error: "Cannot delete a trip owned by another clientId." });
+  }
+
+  await ddbDocClient.send(
+    new DeleteCommand({
+      TableName: TRIPS_TABLE,
+      Key: { tripId },
+    })
+  );
+
+  return jsonResponse(200, { deleted: true, tripId });
 }
 
 async function ackTrip(tripId, event) {
@@ -244,4 +355,36 @@ async function ackTrip(tripId, event) {
   );
 
   return jsonResponse(200, { trip: res.Attributes });
+}
+
+async function subscribeAlertEmail(event) {
+  if (!ALERTS_TOPIC_ARN) {
+    return jsonResponse(500, { error: "ALERTS_TOPIC_ARN is not configured" });
+  }
+  const body = parseJsonBody(event);
+  const email = String(body.email ?? "").trim();
+  const role = body.role === "backup" ? "backup" : "primary";
+
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return jsonResponse(400, { error: "Valid email address is required." });
+  }
+
+  const subRes = await snsClient.send(
+    new SubscribeCommand({
+      TopicArn: ALERTS_TOPIC_ARN,
+      Protocol: "email",
+      Endpoint: email,
+      Attributes: {
+        FilterPolicy: JSON.stringify({ recipientRole: [role] }),
+      },
+    })
+  );
+
+  return jsonResponse(200, {
+    subscribed: true,
+    role,
+    email,
+    subscriptionArn: subRes.SubscriptionArn ?? "pending confirmation",
+    message: `AWS SNS confirmation link sent to ${email} (${role}). Click Confirm subscription in your inbox.`,
+  });
 }

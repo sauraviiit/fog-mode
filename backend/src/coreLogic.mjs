@@ -183,11 +183,48 @@ export async function getStationWeather({
 }
 
 /**
- * Compute platform transfer walking + foot-over-bridge buffer in minutes.
+ * Extract leading numeric train number (e.g. "12302" from "12302 Howrah Rajdhani").
  */
-export function calculatePlatformBuffer({ maxWalkMeters, travelerType = "solo" }) {
+export function extractTrainNumber(trainLabel) {
+  if (!trainLabel || typeof trainLabel !== "string") return null;
+  const match = trainLabel.trim().match(/^(\d{4,5})\b/);
+  return match ? match[1] : null;
+}
+
+/**
+ * Auto-detect user motion state from GPS speed (km/h).
+ */
+export function classifyActivityFromSpeed(speedKmh) {
+  if (speedKmh === null || speedKmh === undefined || !Number.isFinite(Number(speedKmh))) {
+    return "UNKNOWN";
+  }
+  const s = Number(speedKmh);
+  if (s < 2) return "STATIONARY";
+  if (s < 9) return "WALKING";
+  if (s < 18) return "SLOW_TRANSIT";
+  return "IN_TRAIN";
+}
+
+/**
+ * Compute platform transfer walking + foot-over-bridge buffer in minutes.
+ * Automatically uses measured GPS walking speed if user is currently walking.
+ */
+export function calculatePlatformBuffer({
+  maxWalkMeters,
+  travelerType = "solo",
+  detectedWalkSpeedMps = null,
+}) {
   const normalizedType = travelerType === "family" ? "family" : "solo";
-  const walkSpeedMps = normalizedType === "family" ? 0.7 : 1.15;
+  const hasDetectedWalk =
+    typeof detectedWalkSpeedMps === "number" &&
+    Number.isFinite(detectedWalkSpeedMps) &&
+    detectedWalkSpeedMps >= 0.45 &&
+    detectedWalkSpeedMps <= 1.6;
+  const walkSpeedMps = hasDetectedWalk
+    ? Math.round(detectedWalkSpeedMps * 100) / 100
+    : normalizedType === "family"
+      ? 0.7
+      : 1.15;
   const exitAndBridgeMin = normalizedType === "family" ? 10 : 7;
   const walkMinutes = maxWalkMeters / walkSpeedMps / 60;
   const platformBufferMin = Math.ceil(walkMinutes + exitAndBridgeMin);
@@ -196,6 +233,7 @@ export function calculatePlatformBuffer({ maxWalkMeters, travelerType = "solo" }
     travelerType: normalizedType,
     maxWalkMeters,
     walkSpeedMps,
+    walkSpeedSource: hasDetectedWalk ? "GPS_WALK_AUTO" : "PROFILE_DEFAULT",
     exitAndBridgeMin,
     platformBufferMin,
   };
@@ -230,6 +268,10 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
       ? Math.max(0, Number(telemetry.gpsSpeedKmh))
       : null;
 
+  const detectedActivity = classifyActivityFromSpeed(rawGpsSpeed);
+  const detectedWalkSpeedMps =
+    detectedActivity === "WALKING" && rawGpsSpeed !== null ? rawGpsSpeed / 3.6 : null;
+
   let remainingDistanceKm = null;
   let effectiveSpeedKmh = null;
   let fogPenaltyMin = 0;
@@ -251,7 +293,9 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
     const normalTimeMin = (remainingDistanceKm / normalSpeedKmh) * 60;
     const projectedTimeMin = (remainingDistanceKm / effectiveSpeedKmh) * 60;
     fogPenaltyMin = Math.max(0, Math.round(projectedTimeMin - normalTimeMin));
-    physicsSource = mode === "GPS_REPLAY" ? "SIMULATED_GPS_HAVERSINE" : "LIVE_GPS_HAVERSINE";
+    physicsSource =
+      telemetry.physicsSourceOverride ||
+      (mode === "GPS_REPLAY" ? "SIMULATED_GPS_HAVERSINE" : "LIVE_GPS_HAVERSINE");
   } else {
     fogPenaltyMin = fogSeverity === "DENSE_FOG" ? 25 : fogSeverity === "MODERATE_FOG" ? 10 : 0;
   }
@@ -263,6 +307,7 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
   const buffer = calculatePlatformBuffer({
     maxWalkMeters: station.maxWalkMeters,
     travelerType: trip.travelerType,
+    detectedWalkSpeedMps,
   });
 
   const totalLossMin = reportedDelayMin + fogPenaltyMin + staleDriftMin;
@@ -312,8 +357,15 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
     remainingDistanceKm,
     effectiveSpeedKmh,
     rawGpsSpeedKmh: rawGpsSpeed,
+    detectedActivity,
     physicsSource,
-    physicsBadge: hasGps ? (mode === "GPS_REPLAY" ? "SIMULATED" : "LIVE") : "PRELOADED",
+    physicsBadge: hasGps
+      ? telemetry.physicsSourceOverride === "PEER_GPS_CROWDSOURCED"
+        ? "LIVE"
+        : mode === "GPS_REPLAY"
+          ? "SIMULATED"
+          : "LIVE"
+      : "PRELOADED",
     weather,
     rescueTrains,
     evaluatedAt: new Date().toISOString(),

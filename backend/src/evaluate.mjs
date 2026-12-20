@@ -1,5 +1,6 @@
 import { GetCommand } from "@aws-sdk/lib-dynamodb";
 import {
+  classifyActivityFromSpeed,
   evaluateTripRisk,
   getStationByCode,
   getStationWeather,
@@ -8,9 +9,12 @@ import {
   CACHE_TABLE,
   TRIPS_TABLE,
   ddbDocClient,
+  getPeerTrainTelemetry,
   jsonResponse,
   parseJsonBody,
   persistAndMaybeEscalate,
+  publishPeerTrainTelemetry,
+  withCors,
 } from "./awsClients.mjs";
 
 /**
@@ -18,6 +22,11 @@ import {
  * Evaluates live or simulated GPS/weather telemetry and triggers Step Functions if needed.
  */
 export async function handler(event) {
+  const response = await evaluateRequest(event);
+  return withCors(event, response);
+}
+
+async function evaluateRequest(event) {
   try {
     const tripId = event?.pathParameters?.tripId;
     if (!tripId) {
@@ -54,17 +63,55 @@ export async function handler(event) {
       cacheTableName: CACHE_TABLE,
     });
 
+    const hasOwnGps =
+      body.currentLat !== undefined &&
+      body.currentLat !== null &&
+      body.currentLon !== undefined &&
+      body.currentLon !== null;
+
+    let telemetryLat = body.currentLat;
+    let telemetryLon = body.currentLon;
+    let telemetrySpeed = body.gpsSpeedKmh;
+    let telemetryDelay = body.reportedDelayMin;
+    let telemetryAge = body.lastApiUpdateAgeMin;
+    let physicsSourceOverride = null;
+
+    if (hasOwnGps && mode === "LIVE" && body.shareTrainTelemetry !== false) {
+      const activityState = classifyActivityFromSpeed(body.gpsSpeedKmh);
+      await publishPeerTrainTelemetry({
+        trainLabel: trip.incomingTrain,
+        lat: body.currentLat,
+        lon: body.currentLon,
+        speedKmh: body.gpsSpeedKmh,
+        reportedDelayMin: body.reportedDelayMin ?? trip.reportedDelayMin ?? 0,
+        activityState,
+        mode,
+      });
+    } else if (!hasOwnGps && mode === "LIVE") {
+      // Waiting passenger: use fresh peer telemetry from another Fog Mode passenger onboard this train if available
+      const peer = await getPeerTrainTelemetry(trip.incomingTrain);
+      if (peer) {
+        telemetryLat = peer.lat;
+        telemetryLon = peer.lon;
+        telemetrySpeed = peer.speedKmh;
+        telemetryDelay = body.reportedDelayMin ?? peer.reportedDelayMin;
+        telemetryAge = peer.ageMin;
+        physicsSourceOverride = "PEER_GPS_CROWDSOURCED";
+      }
+    }
+
     const evaluation = evaluateTripRisk({
       trip,
       station,
       weather,
       telemetry: {
         mode,
-        currentLat: body.currentLat,
-        currentLon: body.currentLon,
-        gpsSpeedKmh: body.gpsSpeedKmh,
-        reportedDelayMin: body.reportedDelayMin,
-        lastApiUpdateAgeMin: body.lastApiUpdateAgeMin,
+        currentLat: telemetryLat,
+        currentLon: telemetryLon,
+        gpsSpeedKmh: telemetrySpeed,
+        reportedDelayMin: telemetryDelay,
+        lastApiUpdateAgeMin: telemetryAge,
+        physicsSourceOverride,
       },
     });
 

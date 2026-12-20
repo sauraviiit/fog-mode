@@ -79,6 +79,13 @@ export async function handler() {
       cacheTableName: CACHE_TABLE,
     });
 
+    const telemetryAgeMin = trip.lastTelemetry?.updatedAt
+      ? Math.max(
+          0,
+          Math.round((nowMs - new Date(trip.lastTelemetry.updatedAt).getTime()) / 60000)
+        )
+      : 0;
+
     const evaluation = evaluateTripRisk({
       trip,
       station,
@@ -89,7 +96,7 @@ export async function handler() {
         currentLon: trip.lastTelemetry?.currentLon,
         gpsSpeedKmh: trip.lastTelemetry?.gpsSpeedKmh,
         reportedDelayMin: trip.reportedDelayMin ?? 0,
-        lastApiUpdateAgeMin: trip.lastApiUpdateAgeMin ?? 0,
+        lastApiUpdateAgeMin: Math.max(trip.lastApiUpdateAgeMin ?? 0, telemetryAgeMin),
       },
     });
 

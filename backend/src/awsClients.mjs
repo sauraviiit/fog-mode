@@ -1,23 +1,154 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
-import { DynamoDBDocumentClient, UpdateCommand } from "@aws-sdk/lib-dynamodb";
+import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
+import { SNSClient } from "@aws-sdk/client-sns";
 import { PollyClient } from "@aws-sdk/client-polly";
 import { S3Client } from "@aws-sdk/client-s3";
-import { DEFAULT_MAX_ALERT_COUNT, shouldTriggerEscalation } from "./coreLogic.mjs";
+import {
+  DEFAULT_MAX_ALERT_COUNT,
+  extractTrainNumber,
+  shouldTriggerEscalation,
+} from "./coreLogic.mjs";
 
 const ddbClient = new DynamoDBClient({});
 export const ddbDocClient = DynamoDBDocumentClient.from(ddbClient, {
   marshallOptions: { removeUndefinedValues: true },
 });
 export const sfnClient = new SFNClient({});
+export const snsClient = new SNSClient({});
 export const pollyClient = new PollyClient({});
 export const s3Client = new S3Client({});
 
 export const TRIPS_TABLE = process.env.TRIPS_TABLE;
 export const CACHE_TABLE = process.env.CACHE_TABLE;
 export const AUDIO_BUCKET = process.env.AUDIO_BUCKET;
+export const ALERTS_TOPIC_ARN = process.env.ALERTS_TOPIC_ARN;
 export const ESCALATION_STATE_MACHINE_ARN = process.env.ESCALATION_STATE_MACHINE_ARN;
 export const MAX_ALERT_COUNT = Number(process.env.MAX_ALERT_COUNT || DEFAULT_MAX_ALERT_COUNT);
+
+const PEER_TELEMETRY_TTL_SECONDS = 1800; // 30 minutes
+
+/**
+ * Publish live onboard passenger GPS speed/coordinates for a train to FogModeCache
+ * so other waiting Fog Mode users on the same train get live speed & ETA.
+ */
+export async function publishPeerTrainTelemetry({
+  trainLabel,
+  lat,
+  lon,
+  speedKmh,
+  reportedDelayMin = 0,
+  activityState,
+  mode,
+}) {
+  if (mode !== "LIVE" || !CACHE_TABLE) return false;
+  const trainNumber = extractTrainNumber(trainLabel);
+  if (!trainNumber) return false;
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return false;
+  const speed = Number(speedKmh);
+  if (activityState !== "IN_TRAIN" && (!Number.isFinite(speed) || speed < 15)) {
+    return false;
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const observedAt = new Date().toISOString();
+
+  await ddbDocClient.send(
+    new PutCommand({
+      TableName: CACHE_TABLE,
+      Item: {
+        cacheKey: `TRAIN_LIVE#${trainNumber}`,
+        trainNumber,
+        lat: Number(lat),
+        lon: Number(lon),
+        speedKmh: Number.isFinite(speed) ? Math.round(speed * 10) / 10 : null,
+        reportedDelayMin: Math.max(0, Number(reportedDelayMin) || 0),
+        activityState,
+        observedAt,
+        expiresAt: nowSec + PEER_TELEMETRY_TTL_SECONDS,
+      },
+    })
+  );
+  return true;
+}
+
+/**
+ * Retrieve fresh (<30 min) crowd-sourced live telemetry for a train if another passenger is sharing it.
+ */
+export async function getPeerTrainTelemetry(trainLabel) {
+  if (!CACHE_TABLE) return null;
+  const trainNumber = extractTrainNumber(trainLabel) ?? (String(trainLabel).match(/^\d{4,5}$/)?.[0] ?? null);
+  if (!trainNumber) return null;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  try {
+    const res = await ddbDocClient.send(
+      new GetCommand({
+        TableName: CACHE_TABLE,
+        Key: { cacheKey: `TRAIN_LIVE#${trainNumber}` },
+      })
+    );
+    const item = res?.Item;
+    if (!item || Number(item.expiresAt) <= nowSec) return null;
+    const ageMin = Math.max(
+      0,
+      Math.round((Date.now() - new Date(item.observedAt).getTime()) / 60000)
+    );
+    return {
+      trainNumber,
+      lat: item.lat,
+      lon: item.lon,
+      speedKmh: item.speedKmh,
+      reportedDelayMin: item.reportedDelayMin ?? 0,
+      observedAt: item.observedAt,
+      ageMin,
+    };
+  } catch (err) {
+    console.warn("Peer telemetry lookup failed:", err?.message);
+    return null;
+  }
+}
+
+function resolveAllowedOrigin(requestOrigin) {
+  const raw = process.env.ALLOWED_ORIGINS || "*";
+  const allowed = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (allowed.length === 0 || allowed.includes("*")) {
+    return { allowOrigin: "*", varyOrigin: false };
+  }
+
+  if (requestOrigin && allowed.includes(requestOrigin)) {
+    return { allowOrigin: requestOrigin, varyOrigin: true };
+  }
+
+  return { allowOrigin: allowed[0], varyOrigin: true };
+}
+
+/**
+ * Attach CORS headers (respecting ALLOWED_ORIGINS) to any Lambda HTTP response.
+ */
+export function withCors(event, response) {
+  const requestOrigin = event?.headers?.origin ?? event?.headers?.Origin ?? "";
+  const { allowOrigin, varyOrigin } = resolveAllowedOrigin(requestOrigin);
+
+  const corsHeaders = {
+    "Access-Control-Allow-Origin": allowOrigin,
+    "Access-Control-Allow-Methods": "GET,POST,DELETE,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    ...(varyOrigin ? { Vary: "Origin" } : {}),
+  };
+
+  return {
+    ...response,
+    headers: {
+      ...(response.headers ?? {}),
+      ...corsHeaders,
+    },
+  };
+}
 
 /**
  * Standard JSON HTTP response for API Gateway HTTP API (v2).

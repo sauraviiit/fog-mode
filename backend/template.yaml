@@ -45,6 +45,7 @@ Globals:
         CACHE_TABLE: !Ref FogModeCacheTable
         AUDIO_BUCKET: !Ref FogModeAudioBucket
         MAX_ALERT_COUNT: !Ref MaxAlertCount
+        ALLOWED_ORIGINS: !Ref AllowedOrigins
 
 Resources:
   # ------------------------------------------------------------
@@ -131,14 +132,21 @@ Resources:
   FogModeHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
-      CorsConfiguration:
-        AllowOrigins: !Split [",", !Ref AllowedOrigins]
-        AllowMethods:
-          - GET
-          - POST
-          - OPTIONS
-        AllowHeaders:
-          - Content-Type
+      DefinitionBody:
+        openapi: "3.0.1"
+        info:
+          title: !Ref AWS::StackName
+          version: "1.0"
+        x-amazon-apigateway-cors:
+          allowOrigins: !Split [",", !Ref AllowedOrigins]
+          allowMethods:
+            - GET
+            - POST
+            - DELETE
+            - OPTIONS
+          allowHeaders:
+            - Content-Type
+        paths: {}
       DefaultRouteSettings:
         ThrottlingRateLimit: 5
         ThrottlingBurstLimit: 10
@@ -320,6 +328,7 @@ Resources:
       Environment:
         Variables:
           ESCALATION_STATE_MACHINE_ARN: !Ref EscalationStateMachine
+          ALERTS_TOPIC_ARN: !Ref FogModeAlertsTopic
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref FogModeTripsTable
@@ -327,6 +336,15 @@ Resources:
             TableName: !Ref FogModeCacheTable
         - StepFunctionsExecutionPolicy:
             StateMachineName: !GetAtt EscalationStateMachine.Name
+        - Statement:
+            - Effect: Allow
+              Action:
+                - sns:Subscribe
+              Resource: !Ref FogModeAlertsTopic
+            - Effect: Allow
+              Action:
+                - s3:GetObject
+              Resource: !Sub "${FogModeAudioBucket.Arn}/alerts/*"
       Events:
         GetStations:
           Type: HttpApi
@@ -352,11 +370,29 @@ Resources:
             ApiId: !Ref FogModeHttpApi
             Path: /trips/{tripId}
             Method: GET
+        DeleteTrip:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogModeHttpApi
+            Path: /trips/{tripId}
+            Method: DELETE
         AckTrip:
           Type: HttpApi
           Properties:
             ApiId: !Ref FogModeHttpApi
             Path: /trips/{tripId}/ack
+            Method: POST
+        GetLiveTrainTelemetry:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogModeHttpApi
+            Path: /trains/{trainNumber}/live
+            Method: GET
+        SubscribeAlertEmail:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogModeHttpApi
+            Path: /alerts/subscribe
             Method: POST
 
   EvaluateFunction:
