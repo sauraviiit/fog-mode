@@ -17,6 +17,7 @@ export function DecisionBanner({
 }: Props) {
   const status = trip.status || "SAFE";
   const margin = trip.remainingMarginMin ?? trip.scheduledGapMin;
+  const marginRange = trip.marginRange ?? trip.lastEvaluation?.marginRange;
   const buffer = trip.platformBufferMin ?? 15;
   const reason = trip.reason || "Awaiting telemetry evaluation.";
 
@@ -48,7 +49,8 @@ export function DecisionBanner({
                 {margin >= 0 ? `+${margin}` : margin} MIN
               </span>
               <span className="margin-caption mono">
-                MARGIN VS {buffer}M BUFFER
+                {marginRange ? `RANGE ${marginRange.label.toUpperCase()} • ` : ""}
+                BUFFER {buffer}M
               </span>
             </div>
           </div>

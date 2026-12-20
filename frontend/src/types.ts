@@ -42,6 +42,15 @@ export interface WeatherSnapshot {
   fetchedAt: string;
 }
 
+export interface MarginRange {
+  pessimisticMin: number;
+  expectedMin: number;
+  optimisticMin: number;
+  staleUncertaintyMin?: number;
+  varianceMin?: number;
+  label: string;
+}
+
 export interface BufferBreakdown {
   travelerType: TravelerType;
   maxWalkMeters: number;
@@ -64,6 +73,10 @@ export interface TripEvaluation {
   lastApiUpdateAgeMin: number;
   totalLossMin: number;
   remainingMarginMin: number;
+  marginRange?: MarginRange;
+  fogSpeedRatio?: number;
+  fogSpeedCapKmh?: number;
+  sensorConflict?: boolean;
   platformBufferMin: number;
   bufferBreakdown: BufferBreakdown;
   remainingDistanceKm: number | null;
@@ -106,6 +119,10 @@ export interface TripRecord {
   staleDataWarning?: boolean;
   lastApiUpdateAgeMin?: number;
   remainingMarginMin?: number;
+  marginRange?: MarginRange;
+  fogSpeedRatio?: number;
+  fogSpeedCapKmh?: number;
+  sensorConflict?: boolean;
   platformBufferMin?: number;
   remainingDistanceKm?: number | null;
   effectiveSpeedKmh?: number | null;

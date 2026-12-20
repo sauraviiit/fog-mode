@@ -200,6 +200,9 @@ export async function persistAndMaybeEscalate({ trip, evaluation, extraUpdates =
     alertCount,
     lastAlertAt: trip.lastAlertAt ?? null,
     maxAlertCount: MAX_ALERT_COUNT,
+    sensorConflict: Boolean(evaluation.sensorConflict),
+    tripCompleted: Boolean(trip.tripCompleted),
+    acknowledged: Boolean(trip.acknowledged),
   });
 
   let escalationResult = {
@@ -273,6 +276,10 @@ export async function persistAndMaybeEscalate({ trip, evaluation, extraUpdates =
     staleDataWarning: evaluation.staleDataWarning,
     lastApiUpdateAgeMin: evaluation.lastApiUpdateAgeMin,
     remainingMarginMin: evaluation.remainingMarginMin,
+    marginRange: evaluation.marginRange,
+    fogSpeedRatio: evaluation.fogSpeedRatio,
+    fogSpeedCapKmh: evaluation.fogSpeedCapKmh,
+    sensorConflict: evaluation.sensorConflict,
     platformBufferMin: evaluation.platformBufferMin,
     remainingDistanceKm: evaluation.remainingDistanceKm,
     effectiveSpeedKmh: evaluation.effectiveSpeedKmh,

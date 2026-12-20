@@ -26,7 +26,7 @@ On North Indian winter trunks (Delhi–Kanpur–Prayagraj–Patna–Howrah), vis
 
 ### What Makes It Different
 
-- **Code decides, never an AI chatbot.** Visibility thresholds (`< 200 m` dense fog, `< 600 m` moderate fog), Haversine remaining-distance speed caps (`<= 55 km/h`), stale-telemetry drift penalties (`>= 30 min`), and passenger walking buffers (`solo` vs `family`) are pure deterministic rules in [`backend/src/coreLogic.mjs`](backend/src/coreLogic.mjs), unit-tested with `node --test`.
+- **Code decides, never an AI chatbot.** Smooth continuous visibility-to-speed curves (`50 m` to `600 m`), Haversine remaining-distance projections, stale-telemetry drift penalties (`>= 30 min`), confidence margin ranges (`pessimistic` to `optimistic`), and passenger walking buffers (`solo` vs `family` vs `GPS_WALK_AUTO`) are pure deterministic rules in [`backend/src/coreLogic.mjs`](backend/src/coreLogic.mjs), verified by **22 boundary unit tests** (`node --test`).
 - **Two-tier human safety escalation.** An `AT_RISK` or `MISSED` transition triggers an AWS Step Functions `STANDARD` state machine that synthesizes a concise Hindi MP3 via Amazon Polly (`Kajal` neural), emails the primary passenger via SNS `FilterPolicy`, waits (`60s` replay / `600s` live) for acknowledgement, and automatically escalates to a backup family contact if unacknowledged.
 - **Metro/Railway PA-grade Hindi voice alerts (GPS + Net).** Combines browser/WebView GPS geofencing (`1,500 m` radius) with 45-second live train telemetry polling to announce train numbers digit-by-digit (`"one three four zero two"`), full train name, departure origin, live delay situation, next station, and platform number.
 - **Crowd-sourced onboard train speed.** When a passenger's GPS detects `>= 18 km/h` (`IN_TRAIN`), live speed/coordinates can publish to `TRAIN_LIVE#{trainNumber}` in DynamoDB (`FogModeCache`, 30-min TTL) so waiting passengers on the platform get fresher estimates.
@@ -144,17 +144,36 @@ Every evaluation runs cleanly in [`backend/src/coreLogic.mjs`](backend/src/coreL
 
 1. **Live Fog Classification (Open-Meteo)**:
    - Fetches `current=visibility,temperature_2m,weather_code&hourly=visibility&forecast_hours=1`, cached 7 minutes in DynamoDB (`WEATHER#{stationCode}`).
-   - `< 200 m` -> **`DENSE_FOG`**, `< 600 m` -> **`MODERATE_FOG`**, `>= 600 m` -> **`CLEAR`**.
-2. **Haversine Fog Physics**:
-   - Computes remaining km to the transfer junction. Normal cruising speed ~`95 km/h`; in `DENSE_FOG`, effective speed is capped at `min(gpsSpeedKmh || 55, 55)` km/h (`fogPenaltyMin` = projected time minus normal time; non-GPS fallback adds `+25m` dense / `+10m` moderate).
+   - `< 200 m` -> **`DENSE_FOG`**, `< 600 m` -> **`MODERATE_FOG`**, `>= 600 m` -> **`CLEAR`** (explicitly guarded against `null` JSON fields and HTTP/timeout errors).
+2. **Smooth Visibility Speed Curve (`50 m` → `600 m`)**:
+   - Instead of coarse flat steps, `computeFogSpeedCurve(visibilityMeters)` computes a continuous cubic smoothstep curve from `u = clamp((vis - 50) / 550, 0, 1)`:
+   - `speedRatio = 0.42 + 0.58 * (3u^2 - 2u^3)` (smoothly tapering from `95 km/h` at `600 m` down to `~50 km/h` at `200 m` and `40 km/h` floor at `<= 50 m`).
+   - With live/replay GPS, `effectiveSpeedKmh = min(gpsSpeedKmh, fogSpeedCapKmh)` projects Haversine time-to-junction vs normal `95 km/h`; without GPS, static fallback scales smoothly across `(1 - smooth) * 32 min` (`0 min` at `>= 600 m` up to `32 min` at `<= 50 m`).
 3. **Patchy Data Drift**:
-   - When `lastApiUpdateAgeMin >= 30`, sets `staleDataWarning = true` and adds `round(lastApiUpdateAgeMin * 0.4)` minutes in foggy conditions.
-4. **Platform Walking Buffer**:
-   - Uses junction geometry from [`backend/data/stations.json`](backend/data/stations.json) (`maxWalkMeters`): `solo` (`1.15 m/s` + `7m` bridge exit), `family` (`0.70 m/s` + `10m` bridge exit), or `GPS_WALK_AUTO` when live walking speed (`1–9 km/h`) is measured.
-5. **Verdict & Guardrails**:
+   - When `lastApiUpdateAgeMin >= 30`, sets `staleDataWarning = true` and adds `round(lastApiUpdateAgeMin * 0.4)` minutes in non-clear fog.
+4. **Confidence Interval (`marginRange`)**:
+   - `computeConfidenceBand` reports an asymmetric `[pessimisticMin, optimisticMin]` interval (e.g., `+5 to +18 min`) around `remainingMarginMin` based on stale API uncertainty (`0.25 * age`), fog spread (`1m / 3m / 6m`), GPS absence (`+4m` downside), and historical corridor variance.
+5. **Platform Walking Buffer**:
+   - Uses junction geometry from [`backend/data/stations.json`](backend/data/stations.json) (`maxWalkMeters`): `solo` (`1.15 m/s` + `7m` bridge exit), `family` (`0.70 m/s` + `10m` bridge exit), or `GPS_WALK_AUTO` when measured walking speed lies in `[0.45, 1.6] m/s`.
+6. **Verdict Thresholds**:
    - `remainingMarginMin = scheduledGapMin - (reportedDelayMin + fogPenaltyMin + staleDriftMin)`.
    - `< platformBufferMin` -> **`MISSED`**, `< platformBufferMin + 15` -> **`AT_RISK`**, else **`SAFE`**.
-   - Step Functions triggers only on transition into `AT_RISK`/`MISSED` (or `AT_RISK -> MISSED`), debounced in DynamoDB with deterministic execution names and a hard cap (`MaxAlertCount = 3`).
+
+### Alert Policy & Debounce Logic (False-Alarm vs Missed-Connection Trade-off)
+
+Alert gating lives in `shouldTriggerEscalation()` inside [`backend/src/coreLogic.mjs`](backend/src/coreLogic.mjs) and `persistAndMaybeEscalate()` inside [`backend/src/awsClients.mjs`](backend/src/awsClients.mjs):
+
+| Situation / Reason Code | Action | Why (Engineering Trade-off) |
+|---|---|---|
+| `STATUS_SAFE` (`remainingMarginMin >= buffer + 15`) | **Suppress** | Connection clears platform walk buffer safely; skips Polly + SNS + Step Functions cost. |
+| `SENSOR_CONFLICT_SUPPRESSED` (`LIVE` dense fog `<200m` vs onboard GPS `>= 80 km/h` while `AT_RISK`) | **Suppress `AT_RISK` alert** | Avoids false alarms from coarse regional weather cells when live GPS proves the train is cruising smoothly at normal speed. |
+| Imminent `MISSED` (even with `sensorConflict: true`) | **Fire immediately** | Safety-first rule: never suppress a `MISSED` verdict if delay/margin already drops below walking buffer. |
+| `NEW_ALERT_TRANSITION` (`SAFE -> AT_RISK` or `SAFE -> MISSED`) | **Fire** | Starts Step Functions `EscalationStateMachine` + Polly Hindi MP3 + Primary SNS email. |
+| `ESCALATED_TO_MISSED` (`AT_RISK -> MISSED`) | **Fire (bypasses 10m debounce)** | Condition worsened critically — passenger needs immediate backup escalation even inside the 10-minute window. |
+| `DEBOUNCED` (within `10 minutes` of `lastAlertAt`) | **Suppress** | Prevents repeat email/Polly spam on noisy GPS/poll updates of the same severity. |
+| `NO_ESCALATING_TRANSITION` (`AT_RISK -> AT_RISK` / `MISSED -> MISSED`) | **Suppress** | Alert already active; avoids duplicate Step Functions executions on 15-minute polls. |
+| `MAX_ALERT_COUNT_REACHED` (`alertCount >= 3`) | **Suppress** | Hard per-trip ceiling protecting user inbox and AWS Polly/SNS budget. |
+| `ALREADY_ACKNOWLEDGED` / `TRIP_COMPLETED` | **Suppress** | Passenger has already seen and acknowledged the alert or completed the journey. |
 
 ---
 
@@ -205,7 +224,7 @@ backend/
   src/evaluate.mjs           # POST /trips/{tripId}/evaluate + Step Functions trigger
   src/scheduledPoll.mjs      # EventBridge 15-min active trip monitor (Limit: 25)
   src/generateVoice.mjs      # Amazon Polly Kajal hi-IN MP3 generator -> S3 presigned URL
-  tests/coreLogic.test.mjs   # Node built-in unit test suite (7/7 passing)
+  tests/coreLogic.test.mjs   # Node built-in boundary test suite (22/22 passing)
   template.yaml              # Complete AWS SAM Infrastructure-as-Code stack
 frontend/
   src/services/              # Capacitor-ready platform layer (locationService, audioService, storageService)
@@ -224,7 +243,7 @@ Prerequisites: **Node.js >= 20**, **AWS CLI v2**, **AWS SAM CLI** (configured fo
 ### 1. Run Verification Tests & Build
 
 ```powershell
-# Backend deterministic risk engine tests (7/7 unit tests)
+# Backend deterministic risk engine tests (22 boundary & resilience tests)
 npm --prefix backend test
 
 # Frontend TypeScript strict check + Vite production bundle

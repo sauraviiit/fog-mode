@@ -396,9 +396,9 @@ export function TripBoardTable({
       }
     : null;
 
-  // Simple SAFE / High-Delay check when both Train 1 & Train 2 are present
+  // Simple SAFE / High-Delay check + confidence margin range when both Train 1 & Train 2 are present
   const train1Num = predictLeg1?.trainNumber || "";
-  let pathStatus: { isSafe: boolean; hasHighDelay: boolean } | null = null;
+  let pathStatus: { isSafe: boolean; hasHighDelay: boolean; rangeLabel: string } | null = null;
   if (train1Label && train2Label) {
     const m1 = t1EndTime.match(/^(\d{2}):(\d{2})$/);
     const m2 = t2StartTime.match(/^(\d{2}):(\d{2})$/);
@@ -413,7 +413,15 @@ export function TripBoardTable({
     const bufferMin = activeTrip?.platformBufferMin ?? 15;
     const isSafe = effectiveGap >= bufferMin && rawGap >= 0;
     const hasHighDelay = !isSafe || t1Delay >= 15;
-    pathStatus = { isSafe, hasHighDelay };
+    const liveRange = activeTrip?.marginRange ?? activeTrip?.lastEvaluation?.marginRange;
+    let rangeLabel = liveRange?.label ?? "";
+    if (!rangeLabel) {
+      const pess = Math.round(effectiveGap - (t1Delay >= 15 ? 9 : 6));
+      const opt = Math.round(effectiveGap + 5);
+      const fmt = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+      rangeLabel = `${fmt(pess)} to ${fmt(opt)} min`;
+    }
+    pathStatus = { isSafe, hasHighDelay, rangeLabel };
   }
 
   // Speak delay warning ONLY when voice icon on Trip page is ON
@@ -851,6 +859,12 @@ export function TripBoardTable({
               ⚠ HIGH DELAY • CHECK PREDICT ↗
             </button>
           )}
+          <span
+            className="trip-margin-range-pill mono"
+            title="Optimistic vs pessimistic transfer margin range (stale data & corridor variance)"
+          >
+            Margin: {pathStatus.rangeLabel}
+          </span>
         </div>
       )}
 

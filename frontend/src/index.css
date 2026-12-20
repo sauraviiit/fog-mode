@@ -3532,6 +3532,18 @@ textarea {
 .trip-simple-status-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.trip-margin-range-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #1e293b;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 999px;
+  padding: 5px 11px;
 }
 
 .trip-status-simple-btn {

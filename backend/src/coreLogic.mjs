@@ -35,6 +35,92 @@ export function haversineKm(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export const NORMAL_CRUISE_SPEED_KMH = 95;
+export const MIN_FOG_SPEED_RATIO = 0.42; // ~40 km/h floor at <= 50m extreme fog
+export const MAX_STATIC_FOG_PENALTY_MIN = 32;
+
+/**
+ * Smooth continuous visibility-to-speed curve across [50m, 600m].
+ * Returns effective speed ratio in [0.42, 1.0], dynamic speed cap (km/h),
+ * and smooth static fallback penalty (minutes) when GPS coordinates are absent.
+ */
+export function computeFogSpeedCurve(visibilityMeters) {
+  if (typeof visibilityMeters !== "number" || !Number.isFinite(visibilityMeters)) {
+    return {
+      visibilityMeters: null,
+      speedRatio: 1,
+      fogSpeedCapKmh: NORMAL_CRUISE_SPEED_KMH,
+      staticFallbackPenaltyMin: 0,
+    };
+  }
+
+  const vis = Math.max(0, visibilityMeters);
+  if (vis >= 600) {
+    return {
+      visibilityMeters: vis,
+      speedRatio: 1,
+      fogSpeedCapKmh: NORMAL_CRUISE_SPEED_KMH,
+      staticFallbackPenaltyMin: 0,
+    };
+  }
+
+  const clamped = Math.max(50, Math.min(600, vis));
+  const u = (clamped - 50) / (600 - 50); // 0 at 50m -> 1 at 600m
+  const smooth = 3 * u * u - 2 * u * u * u; // smoothstep in [0, 1]
+  const speedRatio = Number((MIN_FOG_SPEED_RATIO + (1 - MIN_FOG_SPEED_RATIO) * smooth).toFixed(4));
+  const fogSpeedCapKmh = Math.round(NORMAL_CRUISE_SPEED_KMH * speedRatio);
+  const staticFallbackPenaltyMin = Math.max(
+    1,
+    Math.round(MAX_STATIC_FOG_PENALTY_MIN * (1 - smooth))
+  );
+
+  return {
+    visibilityMeters: vis,
+    speedRatio,
+    fogSpeedCapKmh,
+    staticFallbackPenaltyMin,
+  };
+}
+
+/**
+ * Compute asymmetric confidence interval [pessimisticMin, optimisticMin] around
+ * expected remaining margin using stale-API age, fog severity, GPS availability,
+ * and historical corridor delay variance.
+ */
+export function computeConfidenceBand({
+  remainingMarginMin,
+  lastApiUpdateAgeMin = 0,
+  fogSeverity = "CLEAR",
+  hasGps = false,
+  historicalVarianceMin = 6,
+}) {
+  const safeVariance = Math.max(0, Number(historicalVarianceMin) || 0);
+  const baseVarianceHalf = Math.max(3, Math.round(safeVariance * 0.5));
+  const fogSpread = fogSeverity === "DENSE_FOG" ? 6 : fogSeverity === "MODERATE_FOG" ? 3 : 1;
+  const staleUncertaintyMin = Math.round(Math.max(0, lastApiUpdateAgeMin) * 0.25);
+  const noGpsUncertaintyMin = hasGps ? 0 : 4;
+
+  const downsideSpread = baseVarianceHalf + fogSpread + staleUncertaintyMin + noGpsUncertaintyMin;
+  const upsideSpread =
+    Math.max(3, Math.round(safeVariance * 0.4)) +
+    (fogSeverity === "CLEAR" ? 2 : 1) +
+    (lastApiUpdateAgeMin >= 30 ? 3 : 1);
+
+  const expectedMin = Math.round(remainingMarginMin);
+  const pessimisticMin = Math.round(expectedMin - downsideSpread);
+  const optimisticMin = Math.round(expectedMin + upsideSpread);
+
+  const fmt = (n) => (n >= 0 ? `+${n}` : `${n}`);
+  return {
+    pessimisticMin,
+    expectedMin,
+    optimisticMin,
+    staleUncertaintyMin,
+    varianceMin: safeVariance,
+    label: `${fmt(pessimisticMin)} to ${fmt(optimisticMin)} min`,
+  };
+}
+
 /**
  * Classify Open-Meteo or simulated visibility (meters) into fog severity.
  */
@@ -122,15 +208,27 @@ export async function getStationWeather({
     const current = data?.current ?? {};
     const hourlyVisibility = data?.hourly?.visibility?.[0];
     const rawVisibility = current.visibility ?? hourlyVisibility;
-    const visibilityMeters = Number.isFinite(Number(rawVisibility))
-      ? Math.round(Number(rawVisibility))
-      : 1200;
-    const temperatureC = Number.isFinite(Number(current.temperature_2m))
-      ? Number(current.temperature_2m)
-      : null;
-    const weatherCode = Number.isFinite(Number(current.weather_code))
-      ? Number(current.weather_code)
-      : null;
+    const visibilityMeters =
+      rawVisibility !== null &&
+      rawVisibility !== undefined &&
+      rawVisibility !== "" &&
+      Number.isFinite(Number(rawVisibility))
+        ? Math.round(Number(rawVisibility))
+        : 1200;
+    const temperatureC =
+      current.temperature_2m !== null &&
+      current.temperature_2m !== undefined &&
+      current.temperature_2m !== "" &&
+      Number.isFinite(Number(current.temperature_2m))
+        ? Number(current.temperature_2m)
+        : null;
+    const weatherCode =
+      current.weather_code !== null &&
+      current.weather_code !== undefined &&
+      current.weather_code !== "" &&
+      Number.isFinite(Number(current.weather_code))
+        ? Number(current.weather_code)
+        : null;
     const fetchedAt = new Date().toISOString();
 
     if (ddbDocClient && cacheTableName) {
@@ -276,18 +374,21 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
   let effectiveSpeedKmh = null;
   let fogPenaltyMin = 0;
   let physicsSource = "STATIC_FOG_FALLBACK";
+  const fogCurve = computeFogSpeedCurve(weather.visibilityMeters);
 
   if (hasGps) {
     remainingDistanceKm = Math.round(
       haversineKm(Number(telemetry.currentLat), Number(telemetry.currentLon), station.lat, station.lon) * 10
     ) / 10;
-    const normalSpeedKmh = 95;
-    if (fogSeverity === "DENSE_FOG") {
-      effectiveSpeedKmh = Math.min(rawGpsSpeed || 55, 55);
-    } else if (fogSeverity === "MODERATE_FOG") {
-      effectiveSpeedKmh = Math.min(rawGpsSpeed || 75, 75);
+    const normalSpeedKmh = NORMAL_CRUISE_SPEED_KMH;
+    if (fogSeverity !== "CLEAR") {
+      effectiveSpeedKmh =
+        rawGpsSpeed && rawGpsSpeed > 0
+          ? Math.min(rawGpsSpeed, fogCurve.fogSpeedCapKmh)
+          : fogCurve.fogSpeedCapKmh;
     } else {
-      effectiveSpeedKmh = rawGpsSpeed && rawGpsSpeed > 0 ? Math.min(rawGpsSpeed, normalSpeedKmh) : normalSpeedKmh;
+      effectiveSpeedKmh =
+        rawGpsSpeed && rawGpsSpeed > 0 ? Math.min(rawGpsSpeed, normalSpeedKmh) : normalSpeedKmh;
     }
 
     const normalTimeMin = (remainingDistanceKm / normalSpeedKmh) * 60;
@@ -297,7 +398,7 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
       telemetry.physicsSourceOverride ||
       (mode === "GPS_REPLAY" ? "SIMULATED_GPS_HAVERSINE" : "LIVE_GPS_HAVERSINE");
   } else {
-    fogPenaltyMin = fogSeverity === "DENSE_FOG" ? 25 : fogSeverity === "MODERATE_FOG" ? 10 : 0;
+    fogPenaltyMin = fogCurve.staticFallbackPenaltyMin;
   }
 
   const staleDataWarning = lastApiUpdateAgeMin >= 30;
@@ -313,12 +414,29 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
   const totalLossMin = reportedDelayMin + fogPenaltyMin + staleDriftMin;
   const remainingMarginMin = Math.round(scheduledGapMin - totalLossMin);
 
+  const marginRange = computeConfidenceBand({
+    remainingMarginMin,
+    lastApiUpdateAgeMin,
+    fogSeverity,
+    hasGps,
+    historicalVarianceMin: telemetry.historicalVarianceMin ?? 6,
+  });
+
   let status = "SAFE";
   if (remainingMarginMin < buffer.platformBufferMin) {
     status = "MISSED";
   } else if (remainingMarginMin < buffer.platformBufferMin + 15) {
     status = "AT_RISK";
   }
+
+  // Detect live sensor conflict: coarse fog feed says DENSE_FOG while onboard GPS proves >=80 km/h cruising
+  const sensorConflict = Boolean(
+    hasGps &&
+      mode === "LIVE" &&
+      fogSeverity === "DENSE_FOG" &&
+      rawGpsSpeed !== null &&
+      rawGpsSpeed >= 80
+  );
 
   const rescueTrains = status === "SAFE" ? [] : (station.rescueTrains ?? []).slice(0, 3);
   const reason = buildDecisionReason({
@@ -347,11 +465,15 @@ export function evaluateTripRisk({ trip, station, weather, telemetry = {} }) {
     scheduledGapMin,
     reportedDelayMin,
     fogPenaltyMin,
+    fogSpeedRatio: fogCurve.speedRatio,
+    fogSpeedCapKmh: fogCurve.fogSpeedCapKmh,
     staleDataWarning,
     staleDriftMin,
     lastApiUpdateAgeMin,
     totalLossMin,
     remainingMarginMin,
+    marginRange,
+    sensorConflict,
     platformBufferMin: buffer.platformBufferMin,
     bufferBreakdown: buffer,
     remainingDistanceKm,
@@ -429,13 +551,22 @@ export function shouldTriggerEscalation({
   alertCount = 0,
   lastAlertAt = null,
   maxAlertCount = DEFAULT_MAX_ALERT_COUNT,
+  sensorConflict = false,
+  tripCompleted = false,
+  acknowledged = false,
   nowMs = Date.now(),
 }) {
+  if (tripCompleted || acknowledged) {
+    return { trigger: false, reason: tripCompleted ? "TRIP_COMPLETED" : "ALREADY_ACKNOWLEDGED" };
+  }
   if (nextStatus !== "AT_RISK" && nextStatus !== "MISSED") {
     return { trigger: false, reason: "STATUS_SAFE" };
   }
   if (alertCount >= maxAlertCount) {
     return { trigger: false, reason: "MAX_ALERT_COUNT_REACHED" };
+  }
+  if (sensorConflict && nextStatus === "AT_RISK") {
+    return { trigger: false, reason: "SENSOR_CONFLICT_SUPPRESSED" };
   }
 
   const isTransitionIntoAlert =
