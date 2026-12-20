@@ -1,4 +1,8 @@
 import type { EscalationInfo, TripRecord } from "../types";
+import {
+  buildTripDecisionTrace,
+  downloadDecisionTraceJson,
+} from "../utils/auditTrace";
 
 interface Props {
   trip: TripRecord;
@@ -65,6 +69,16 @@ export function DecisionBanner({
             disabled={busy || trip.tripCompleted}
           >
             {trip.mode === "LIVE" ? "POLL LIVE GPS + WEATHER" : "RE-EVALUATE CURRENT WEATHER"}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() =>
+              downloadDecisionTraceJson(buildTripDecisionTrace({ activeTrip: trip }))
+            }
+          >
+            DOWNLOAD DECISION TRACE (JSON)
           </button>
 
           {!trip.acknowledged && !trip.tripCompleted ? (

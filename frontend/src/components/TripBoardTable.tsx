@@ -9,6 +9,10 @@ import type {
   Station,
   TripRecord,
 } from "../types";
+import {
+  buildTripDecisionTrace,
+  downloadDecisionTraceJson,
+} from "../utils/auditTrace";
 import { LiveTrainTimeline } from "./LiveTrainTimeline";
 import type { AlertTrainSeed } from "./StationAlertSetupModal";
 import { dateTimeToEpochMin, formatShortDate, formatTime12h } from "./TrainPickerModal";
@@ -398,7 +402,13 @@ export function TripBoardTable({
 
   // Simple SAFE / High-Delay check + confidence margin range when both Train 1 & Train 2 are present
   const train1Num = predictLeg1?.trainNumber || "";
-  let pathStatus: { isSafe: boolean; hasHighDelay: boolean; rangeLabel: string } | null = null;
+  let pathStatus: {
+    isSafe: boolean;
+    hasHighDelay: boolean;
+    rangeLabel: string;
+    effectiveGap: number;
+    rawGap: number;
+  } | null = null;
   if (train1Label && train2Label) {
     const m1 = t1EndTime.match(/^(\d{2}):(\d{2})$/);
     const m2 = t2StartTime.match(/^(\d{2}):(\d{2})$/);
@@ -421,7 +431,7 @@ export function TripBoardTable({
       const fmt = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
       rangeLabel = `${fmt(pess)} to ${fmt(opt)} min`;
     }
-    pathStatus = { isSafe, hasHighDelay, rangeLabel };
+    pathStatus = { isSafe, hasHighDelay, rangeLabel, effectiveGap, rawGap };
   }
 
   // Speak delay warning ONLY when voice icon on Trip page is ON
@@ -865,6 +875,26 @@ export function TripBoardTable({
           >
             Margin: {pathStatus.rangeLabel}
           </span>
+          <button
+            type="button"
+            className="trip-trace-export-btn mono"
+            title="Download full step-by-step Decision Trace JSON for audit"
+            onClick={() => {
+              const payload = buildTripDecisionTrace({
+                activeTrip: isSavedTrip ? activeTrip : null,
+                leg1: predictLeg1,
+                leg2: predictLeg2,
+                fallbackStatus: pathStatus.isSafe ? "SAFE" : "MISSED",
+                fallbackMarginMin: pathStatus.effectiveGap,
+                fallbackRangeLabel: pathStatus.rangeLabel,
+                fallbackDelayMin: t1Delay,
+                fallbackGapMin: pathStatus.rawGap,
+              });
+              downloadDecisionTraceJson(payload);
+            }}
+          >
+            ↓ Trace JSON
+          </button>
         </div>
       )}
 

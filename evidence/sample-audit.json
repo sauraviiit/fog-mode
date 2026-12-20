@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "auditType": "FOG_MODE_DECISION_TRACE",
+  "generatedAt": "2026-12-20T17:56:00.024Z",
+  "trip": {
+    "tripId": "audit-sample-ndls-cnb-09",
+    "incomingTrain": "12506 North East Express",
+    "connectingTrain": "12488 Seemanchal Express",
+    "transferStation": {
+      "code": "CNB",
+      "name": "Kanpur Central",
+      "lat": 26.4539,
+      "lon": 80.351
+    },
+    "scheduledGapMin": 50,
+    "travelerType": "solo",
+    "mode": "GPS_REPLAY"
+  },
+  "steps": {
+    "1_weatherVisibility": {
+      "visibilityMeters": 95,
+      "fogSeverity": "DENSE_FOG",
+      "weatherSource": "SIMULATED_OVERRIDE",
+      "honestyBadge": "SIMULATED"
+    },
+    "2_smoothSpeedCurve": {
+      "visibilityMeters": 95,
+      "speedRatio": 0.431,
+      "fogSpeedCapKmh": 41,
+      "staticFallbackPenaltyMin": 31
+    },
+    "3_haversinePhysics": {
+      "currentLat": 26.7847,
+      "currentLon": 79.0215,
+      "remainingDistanceKm": 137.2,
+      "rawGpsSpeedKmh": 38,
+      "effectiveSpeedKmh": 38,
+      "fogPenaltyMin": 130,
+      "physicsSource": "SIMULATED_GPS_HAVERSINE",
+      "physicsBadge": "SIMULATED"
+    },
+    "4_staleApiDrift": {
+      "lastApiUpdateAgeMin": 40,
+      "staleDataWarning": true,
+      "staleDriftMin": 16
+    },
+    "5_platformWalkBuffer": {
+      "travelerType": "solo",
+      "maxWalkMeters": 520,
+      "walkSpeedMps": 1.15,
+      "walkSpeedSource": "PROFILE_DEFAULT",
+      "exitAndBridgeMin": 7,
+      "platformBufferMin": 15
+    },
+    "6_confidenceInterval": {
+      "pessimisticMin": -143,
+      "expectedMin": -124,
+      "optimisticMin": -117,
+      "staleUncertaintyMin": 10,
+      "varianceMin": 6,
+      "label": "-143 to -117 min"
+    },
+    "7_escalationPolicy": {
+      "sensorConflict": false,
+      "decision": {
+        "trigger": true,
+        "reason": "NEW_ALERT_TRANSITION"
+      }
+    }
+  },
+  "finalVerdict": {
+    "status": "MISSED",
+    "totalLossMin": 174,
+    "remainingMarginMin": -124,
+    "marginRangeLabel": "-143 to -117 min",
+    "reason": "Margin -124m is below 15m platform transfer buffer (28m delay + 130m dense fog + 16m stale-API drift).",
+    "rescueTrains": [
+      "12314 Sealdah Rajdhani (21:45)",
+      "12418 Prayagraj Express (02:55)",
+      "12560 Shiv Ganga Express (03:45)"
+    ]
+  }
+}

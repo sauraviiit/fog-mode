@@ -138,42 +138,42 @@ flowchart TB
 
 ---
 
-## Deterministic Risk Math & Core Rules
+## Measured Backtest & AWS Benchmarks
 
-Every evaluation runs cleanly in [`backend/src/coreLogic.mjs`](backend/src/coreLogic.mjs) without AI hallucinations:
+Full methodology and raw breakdowns live in [`docs/benchmarks.md`](docs/benchmarks.md) (reproducible via [`scripts/run_backtest.mjs`](scripts/run_backtest.mjs) and [`scripts/benchmark_aws.mjs`](scripts/benchmark_aws.mjs)).
 
-1. **Live Fog Classification (Open-Meteo)**:
-   - Fetches `current=visibility,temperature_2m,weather_code&hourly=visibility&forecast_hours=1`, cached 7 minutes in DynamoDB (`WEATHER#{stationCode}`).
-   - `< 200 m` -> **`DENSE_FOG`**, `< 600 m` -> **`MODERATE_FOG`**, `>= 600 m` -> **`CLEAR`** (explicitly guarded against `null` JSON fields and HTTP/timeout errors).
-2. **Smooth Visibility Speed Curve (`50 m` → `600 m`)**:
-   - Instead of coarse flat steps, `computeFogSpeedCurve(visibilityMeters)` computes a continuous cubic smoothstep curve from `u = clamp((vis - 50) / 550, 0, 1)`:
-   - `speedRatio = 0.42 + 0.58 * (3u^2 - 2u^3)` (smoothly tapering from `95 km/h` at `600 m` down to `~50 km/h` at `200 m` and `40 km/h` floor at `<= 50 m`).
-   - With live/replay GPS, `effectiveSpeedKmh = min(gpsSpeedKmh, fogSpeedCapKmh)` projects Haversine time-to-junction vs normal `95 km/h`; without GPS, static fallback scales smoothly across `(1 - smooth) * 32 min` (`0 min` at `>= 600 m` up to `32 min` at `<= 50 m`).
-3. **Patchy Data Drift**:
-   - When `lastApiUpdateAgeMin >= 30`, sets `staleDataWarning = true` and adds `round(lastApiUpdateAgeMin * 0.4)` minutes in non-clear fog.
-4. **Confidence Interval (`marginRange`)**:
-   - `computeConfidenceBand` reports an asymmetric `[pessimisticMin, optimisticMin]` interval (e.g., `+5 to +18 min`) around `remainingMarginMin` based on stale API uncertainty (`0.25 * age`), fog spread (`1m / 3m / 6m`), GPS absence (`+4m` downside), and historical corridor variance.
-5. **Platform Walking Buffer**:
-   - Uses junction geometry from [`backend/data/stations.json`](backend/data/stations.json) (`maxWalkMeters`): `solo` (`1.15 m/s` + `7m` bridge exit), `family` (`0.70 m/s` + `10m` bridge exit), or `GPS_WALK_AUTO` when measured walking speed lies in `[0.45, 1.6] m/s`.
-6. **Verdict Thresholds**:
-   - `remainingMarginMin = scheduledGapMin - (reportedDelayMin + fogPenaltyMin + staleDriftMin)`.
-   - `< platformBufferMin` -> **`MISSED`**, `< platformBufferMin + 15` -> **`AT_RISK`**, else **`SAFE`**.
+### 1. Historical Backtest (Loko 1-Year Delay Archive, `979` Matched Days)
 
-### Alert Policy & Debounce Logic (False-Alarm vs Missed-Connection Trade-off)
+Evaluates upstream `Train 1` + `Train 2` delays before the transfer junction (`480 m` Dec–Feb moderate-fog baseline vs `1200 m` clear) against actual realized margins:
 
-Alert gating lives in `shouldTriggerEscalation()` inside [`backend/src/coreLogic.mjs`](backend/src/coreLogic.mjs) and `persistAndMaybeEscalate()` inside [`backend/src/awsClients.mjs`](backend/src/awsClients.mjs):
+| Corridor & Pair | Transfer & Gap | Matched Days | Precision | Recall | False Alarms (`FP`) |
+|---|---|---|---|---|---|
+| **PNBE → NDLS** (`13237 → 12397`) | `DDU` (`110m`) | `158` | **66.7%** | **100.0%** | `2` |
+| **PNBE → NDLS** (`15565 → 12033`) | `CNB` (`380m`) | `272` | **100.0%** | **100.0%** | `0` |
+| **NDLS → CNB** (`12506 → 12488`) | `CNB` (`50m`) | `340` | **35.3%** | **25.0%** | `11` |
+| **NDLS → CNB** (`12876 → 12488`) | `CNB` (`60m`) | `157` | **100.0%** | **33.3%** | `0` |
+| **GWL → PRYJ** (`15046 → 12506`) | `CNB` (`125m`) | `52` | **100.0%** | **50.0%** | `0` |
 
-| Situation / Reason Code | Action | Why (Engineering Trade-off) |
-|---|---|---|
-| `STATUS_SAFE` (`remainingMarginMin >= buffer + 15`) | **Suppress** | Connection clears platform walk buffer safely; skips Polly + SNS + Step Functions cost. |
-| `SENSOR_CONFLICT_SUPPRESSED` (`LIVE` dense fog `<200m` vs onboard GPS `>= 80 km/h` while `AT_RISK`) | **Suppress `AT_RISK` alert** | Avoids false alarms from coarse regional weather cells when live GPS proves the train is cruising smoothly at normal speed. |
-| Imminent `MISSED` (even with `sensorConflict: true`) | **Fire immediately** | Safety-first rule: never suppress a `MISSED` verdict if delay/margin already drops below walking buffer. |
-| `NEW_ALERT_TRANSITION` (`SAFE -> AT_RISK` or `SAFE -> MISSED`) | **Fire** | Starts Step Functions `EscalationStateMachine` + Polly Hindi MP3 + Primary SNS email. |
-| `ESCALATED_TO_MISSED` (`AT_RISK -> MISSED`) | **Fire (bypasses 10m debounce)** | Condition worsened critically — passenger needs immediate backup escalation even inside the 10-minute window. |
-| `DEBOUNCED` (within `10 minutes` of `lastAlertAt`) | **Suppress** | Prevents repeat email/Polly spam on noisy GPS/poll updates of the same severity. |
-| `NO_ESCALATING_TRANSITION` (`AT_RISK -> AT_RISK` / `MISSED -> MISSED`) | **Suppress** | Alert already active; avoids duplicate Step Functions executions on 15-minute polls. |
-| `MAX_ALERT_COUNT_REACHED` (`alertCount >= 3`) | **Suppress** | Hard per-trip ceiling protecting user inbox and AWS Polly/SNS budget. |
-| `ALREADY_ACKNOWLEDGED` / `TRIP_COMPLETED` | **Suppress** | Passenger has already seen and acknowledged the alert or completed the journey. |
+### 2. Live AWS End-to-End Latency (`ap-southeast-2` Sydney)
+
+| Pipeline Stage | Sample | Median (`p50`) | `p95` |
+|---|---|---|---|
+| **`POST /trips/{id}/evaluate`** (API Gateway → Lambda → Weather/Cache → DynamoDB) | `n = 12` | **`245 ms`** | `1,542 ms` |
+| **`GET /trips/{id}`** (API Gateway → Lambda → DynamoDB) | `n = 12` | **`249 ms`** | `345 ms` |
+| **`POST /evaluate` + Step Functions `StartExecution`** | `n = 5` | **`385 ms`** | `585 ms` |
+| **End-to-End Alert Ready** (`POST /evaluate` → Step Functions → Polly `Kajal` MP3 → S3 Presigned URL in DynamoDB → `SendPrimarySNS`) | `n = 5` | **`1,558 ms`** | `2,863 ms` |
+| **Playable S3 MP3 Audio Fetch** (`GET` Presigned S3 URL) | `n = 5` | **`711 ms`** | `2,603 ms` |
+
+---
+
+## Risk Modelling, Alert Policy & Audit Trace
+
+Detailed equations, smooth `[50 m, 600 m]` visibility curves, asymmetric `marginRange` formulas, and all 22 boundary test cases live in [`docs/modelling.md`](docs/modelling.md):
+
+- **Smooth Visibility Curve (`50 m → 600 m`):** Continuous cubic smoothstep curve (`speedRatio` from `0.42` at `<=50m` to `1.0` at `>=600m`), avoiding brittle hard cliffs (`95 km/h` cruise -> `~50 km/h` at `200m` -> `40 km/h` floor at `<=50m`).
+- **Confidence Margin Range (`marginRange`):** Displays optimistic vs pessimistic bounds (e.g., `+5 to +18 min`) based on stale API age, fog spread, GPS presence, and corridor variance.
+- **False-Alarm Trade-off (`Alert Policy & Debounce`):** Suppresses `AT_RISK` escalations on `SENSOR_CONFLICT_SUPPRESSED` (`LIVE` dense fog `<200m` while onboard GPS cruises at `>=80 km/h`) and within `10 minutes` (`DEBOUNCED`), while never suppressing imminent `MISSED` connections.
+- **Exportable Judge Audit JSON:** Tap **`↓ Trace JSON`** on the Trip board (or see [`evidence/sample-audit.json`](evidence/sample-audit.json)) for a full step-by-step calculation trace.
 
 ---
 
@@ -198,40 +198,30 @@ Every card in Fog Mode explicitly states what is real versus preloaded or simula
 
 ---
 
-## Cost Safety & Privacy
+## Cost Safety, Docs & Repo Layout
 
-Built to stay near **$0** under AWS Free Tier / hackathon credits:
-
-| Guardrail | Limit / Enforcement |
-|---|---|
-| **Serverless-only resources** | Zero EC2, RDS, Aurora, NAT Gateway, VPC endpoints, Load Balancers, Bedrock/SageMaker, SMS/Pinpoint, or custom KMS keys (`AES256` SSE-S3 only) |
-| **API Gateway throttle** | `ThrottlingRateLimit: 5` req/s, `ThrottlingBurstLimit: 10` |
-| **DynamoDB efficiency** | `PAY_PER_REQUEST`, sparse `ActiveTripsIndex` query (`Limit: 25`, zero `Scan`), 7-min cache TTL, 30-day trip TTL |
-| **Loop & Polly caps** | `MaxAlertCount: 3` escalations per trip, transition debouncing, `<= 280` char Polly cap, 7-day S3 `alerts/` lifecycle |
-| **Logging & polling** | 7-day CloudWatch log retention per Lambda + `PollingEnabled=false` EventBridge kill-switch |
-| **Privacy** | Only saved email contacts (kept for SNS/DynamoDB trip alerts with 30-day TTL) and optional train telemetry; no user tracking analytics or third-party ad SDKs |
-
----
-
-## Repository Layout
+See [`docs/benchmarks.md`](docs/benchmarks.md#3-aws-cost-safety--cleanup-guardrails) for full cost-safety guardrails (`PAY_PER_REQUEST`, `Limit: 25`, `MaxAlertCount: 3`, 7-day log/S3 TTL, `PollingEnabled` kill-switch) and cleanup commands.
 
 ```text
 backend/
   data/stations.json         # 7 North India junctions + walk geometry + rescue trains
-  src/coreLogic.mjs          # Pure risk math, Open-Meteo client, guardrails (no AWS SDK dependency)
-  src/awsClients.mjs         # DynamoDB, S3, Step Functions, SNS helpers + CORS wrapper
-  src/trips.mjs              # /stations, /trips, /trips/{id}/ack, /trains/{num}/live, /alerts/subscribe
-  src/evaluate.mjs           # POST /trips/{tripId}/evaluate + Step Functions trigger
-  src/scheduledPoll.mjs      # EventBridge 15-min active trip monitor (Limit: 25)
-  src/generateVoice.mjs      # Amazon Polly Kajal hi-IN MP3 generator -> S3 presigned URL
-  tests/coreLogic.test.mjs   # Node built-in boundary test suite (22/22 passing)
+  src/                       # coreLogic.mjs, awsClients.mjs, trips.mjs, evaluate.mjs, scheduledPoll.mjs, generateVoice.mjs
+  tests/coreLogic.test.mjs   # 22/22 unit & boundary tests (node --test)
   template.yaml              # Complete AWS SAM Infrastructure-as-Code stack
 frontend/
-  src/services/              # Capacitor-ready platform layer (locationService, audioService, storageService)
-  src/components/            # MY TRAIN, PREDICT, ALERT (Metro/Rail PA), PROFILE (Family Alert), Replay UI
-  src/data/                  # Preloaded train catalog & Delhi->Kanpur 11-waypoint GPS trail
+  src/services/              # Capacitor-ready layer (locationService, audioService, storageService, lokoService)
+  src/components/            # MY TRAIN, PREDICT, ALERT (Metro/Rail PA), PROFILE (Family Alert)
+  src/utils/auditTrace.ts    # Decision Trace JSON exporter
   android/                   # Capacitor 6 Android Studio native project (APK built with Gradle 8.2.1)
   Screenshots/               # App screenshots & AWS Step Functions execution proof
+docs/
+  modelling.md               # Smooth visibility curve, confidence intervals & Alert Policy table
+  benchmarks.md              # 1-year Loko backtests, live AWS p50/p95 latencies & cost guardrails
+evidence/
+  sample-audit.json          # Sample step-by-step Decision Trace JSON for judge inspection
+scripts/
+  run_backtest.mjs           # Reproducible Loko 1-year corridor backtest
+  benchmark_aws.mjs          # Live AWS API + Step Functions + Polly + S3 latency profiler
 ```
 
 ---

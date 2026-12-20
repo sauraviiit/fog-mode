@@ -3546,6 +3546,21 @@ textarea {
   padding: 5px 11px;
 }
 
+.trip-trace-export-btn {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: #0b5394;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 5px 10px;
+  cursor: pointer;
+}
+
+.trip-trace-export-btn:hover {
+  background: #dbeafe;
+}
+
 .trip-status-simple-btn {
   display: inline-flex;
   align-items: center;
