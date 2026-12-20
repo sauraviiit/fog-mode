@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| **Demo video** | `<Add YouTube / Loom <3 min demo video URL>` |
+| **Demo video** | https://youtu.be/DLe6bhj8Ue4 |
 | **Live web app** | https://main.d16v5o0tmdbr5o.amplifyapp.com *(AWS Amplify Hosting, `ap-southeast-2`)* |
 | **Android APK** | [`fog-mode-android-v1.0.0.apk` (GitHub Releases)](https://github.com/sauraviiit/fog-mode/releases/latest) |
 | **Live API (`ap-southeast-2`)** | `https://tyfrj3d6s6.execute-api.ap-southeast-2.amazonaws.com` ([`/stations`](https://tyfrj3d6s6.execute-api.ap-southeast-2.amazonaws.com/stations)) |
